@@ -1,4 +1,25 @@
-# Blacklist
+<div align="center">
+
+<img src="icons/icon.128.png" width="88" height="88" alt="Blacklist icon">
+
+<h1>Blacklist</h1>
+
+**Block distractions. Take back your time.**
+
+A lightweight website blocker for Chromium browsers.<br>Stay focused with a simple blocklist and a deliberate unblocking flow.
+
+[![INSTALL FROM SOURCE](https://img.shields.io/badge/INSTALL%20FROM%20SOURCE-dc2626?style=for-the-badge)](#development)
+
+[![Version v2.0.0](https://img.shields.io/badge/version-v2.0.0-dc2626)](package.json)
+[![License MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
+![Manifest V3](https://img.shields.io/badge/manifest-V3-555)
+![Platform Chromium](https://img.shields.io/badge/platform-Chromium-555)
+
+[2026 rewrite](#2026-rewrite) · [Project layout](#project-layout) · [Installation & development](#development) · [Roadmap](#roadmap)
+
+</div>
+
+---
 
 A very simple website blocker for Google Chrome, designed for personal use to
 help with procrastination.
