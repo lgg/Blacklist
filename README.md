@@ -8,7 +8,7 @@
 
 A lightweight website blocker for Chromium browsers.<br>Stay focused with a simple blocklist and a deliberate unblocking flow.
 
-[![INSTALL FROM SOURCE](https://img.shields.io/badge/INSTALL%20FROM%20SOURCE-dc2626?style=for-the-badge)](#installation)
+[![DOWNLOAD EXTENSION](https://img.shields.io/badge/DOWNLOAD%20EXTENSION-dc2626?style=for-the-badge)](https://github.com/lgg/Blacklist/releases/latest)
 
 [![Version v2.0.0](https://img.shields.io/badge/version-v2.0.0-dc2626)](package.json)
 [![License MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
@@ -42,6 +42,17 @@ To disable blocking entirely, toggle off Blacklist on your browser's extensions 
 
 ## Installation
 
+### Install from a release (recommended)
+
+1. Open [GitHub Releases](https://github.com/lgg/Blacklist/releases/latest) and download the `blacklist-v*.zip` asset (not the source code archive).
+2. Extract the ZIP to a permanent folder.
+3. Open `chrome://extensions` (or your Chromium browser's extensions page), enable **Developer mode**, and select **Load unpacked**.
+4. Select the extracted folder containing `manifest.json`.
+
+No Git, Node.js or local build is required. The same ZIP works across supported desktop operating systems. To update, replace the files in the same folder and reload the extension; keep the folder path unchanged to retain local extension data.
+
+### Build from source
+
 Install Git and Node.js (with npm), then build the extension from source:
 
 ```sh
@@ -57,7 +68,7 @@ npm run build
 
 To update an unpacked installation, rebuild in the same directory and reload the extension on the extensions page.
 
-The version badge refers to the source version, not a published store release.
+The version badge refers to the source version. GitHub Releases provide prebuilt ZIP packages; this is not a Chrome Web Store listing.
 
 ## Looking for more features?
 
@@ -86,7 +97,7 @@ npm run watch      # Rebuild on changes
 npm run typecheck  # TypeScript checks
 ```
 
-To package the extension for distribution, zip the contents of `build/`.
+To package the extension for distribution, zip the contents of `build/`. The [release workflow](.github/workflows/release.yml) checks types, builds the extension and publishes a versioned ZIP to GitHub Releases. New release versions are taken from `package.json` and must match the extension manifest.
 
 ### Project layout
 
