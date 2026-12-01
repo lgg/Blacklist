@@ -8,93 +8,100 @@
 
 A lightweight website blocker for Chromium browsers.<br>Stay focused with a simple blocklist and a deliberate unblocking flow.
 
-[![INSTALL FROM SOURCE](https://img.shields.io/badge/INSTALL%20FROM%20SOURCE-dc2626?style=for-the-badge)](#development)
+[![INSTALL FROM SOURCE](https://img.shields.io/badge/INSTALL%20FROM%20SOURCE-dc2626?style=for-the-badge)](#installation)
 
 [![Version v2.0.0](https://img.shields.io/badge/version-v2.0.0-dc2626)](package.json)
 [![License MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 ![Manifest V3](https://img.shields.io/badge/manifest-V3-555)
 ![Platform Chromium](https://img.shields.io/badge/platform-Chromium-555)
 
-[2026 rewrite](#2026-rewrite) · [Project layout](#project-layout) · [Installation & development](#development) · [Roadmap](#roadmap)
+[Features](#features) · [Installation](#installation) · [Development](#development) · [Looking for more features?](#looking-for-more-features)
 
 </div>
 
 ---
 
-A very simple website blocker for Google Chrome, designed for personal use to
-help with procrastination.
+Blacklist is a simple, standalone website blocker designed to reduce distractions and procrastination without replacing your browser's new tab page.
 
-When you find yourself on a site that's eating your time, click the Blacklist
-toolbar icon and hit **Blacklist this site**. From then on, navigating to that
-site redirects you to a block page while Blacklist is enabled.
+## Features
 
-To start visiting a blocked site again, navigate to it, and on the block page
-click **Unlist this site**. You then have to wait out a 10-second countdown
-(you can cancel it) before the site is unlisted and you're redirected back to
-the original URL — just enough friction to make you think twice.
+- Block a website from the extension's toolbar popup.
+- Redirect blocked main-frame navigations to a local, dark-themed block page with motivational messages.
+- Unlist a website from the blocked page after a cancellable 10-second countdown and return to the original URL.
+- Keep the blocklist in local extension storage.
 
-To disable Blacklist entirely, open `chrome://extensions` and toggle it off.
+Blacklist is intentionally minimal. It blocks website navigations rather than individual ads or network requests.
 
-## 2026 rewrite
+### How to use
 
-This was originally written in 2012 against Manifest V2. It has been rewritten
-for modern Chrome:
+1. Visit a distracting website.
+2. Open the Blacklist toolbar popup and select **Blacklist this site**.
+3. To remove the site from the blocklist, visit it again and select **Unlist this site** on the blocked page. Wait for the countdown to finish, or cancel it to keep the site blocked.
 
-- **Manifest V3** — service worker instead of a persistent background page,
-  `action` instead of `browser_action`.
-- **`declarativeNetRequest`** dynamic redirect rules instead of the removed
-  blocking `webRequest` API.
-- **TypeScript** throughout, bundled with **esbuild**.
-- **No jQuery, no Bootstrap** — vanilla DOM and modern CSS.
+To disable blocking entirely, toggle off Blacklist on your browser's extensions page.
 
-This fork also keeps the local changes from `lgg/Blacklist`: a dark blocked
-screen, motivational block-page phrases, updated authorship, and redirecting
-back to the exact URL after unlisting.
+## Installation
 
-## Project layout
+Install Git and Node.js (with npm), then build the extension from source:
 
+```sh
+git clone https://github.com/lgg/Blacklist.git
+cd Blacklist
+npm ci
+npm run build
 ```
-src/
-  manifest.json          MV3 manifest
-  service-worker.ts       owns the declarativeNetRequest rules
-  lib/blocklist.ts        storage + DNR rule sync (shared)
-  lib/messages.ts         typed messaging helpers
-  popup/                  toolbar popup (html/css/ts)
-  blocked/                block page with unlist countdown (html/css/ts)
-icons/                    extension icons
-build.mjs                 esbuild build script
-```
+
+1. Open `chrome://extensions` (or your Chromium browser's extensions page).
+2. Enable **Developer mode**.
+3. Select **Load unpacked** and choose the generated `build/` directory.
+
+To update an unpacked installation, rebuild in the same directory and reload the extension on the extensions page.
+
+The version badge refers to the source version, not a published store release.
+
+## Looking for more features?
+
+[**Start Tab**](https://github.com/lgg/start-tab-chromium) is our more feature-rich Chromium extension, combining website blocking with optional productivity tools.
+
+It already offers:
+
+- A dedicated settings page for managing blocked sites.
+- JSON backup and restore, including the blocklist.
+- Focus statistics, blocked attempts, avoided visits and estimated time saved.
+- A customizable new tab dashboard with 16 widget types, themes and layout editing.
+- A **blocker-only build** that keeps your browser's existing new tab page.
+
+If you want advanced website blocking without a custom new tab, follow the [blocker-only build instructions](https://github.com/lgg/start-tab-chromium#build-variants).
+
+Advanced feature development is tracked in [Start Tab's issue tracker](https://github.com/lgg/start-tab-chromium/issues). Blacklist remains the lightweight standalone alternative.
 
 ## Development
 
+The original Blacklist extension dates back to 2012. This fork was modernized in 2026 using Manifest V3, TypeScript, esbuild and the `declarativeNetRequest` API, without jQuery or Bootstrap.
+
 ```sh
-npm install
-npm run build      # one-off build into build/
-npm run watch      # rebuild on change
-npm run typecheck  # tsc --noEmit
+npm ci
+npm run build      # Build into build/
+npm run watch      # Rebuild on changes
+npm run typecheck  # TypeScript checks
 ```
 
-Then load the unpacked extension:
+To package the extension for distribution, zip the contents of `build/`.
 
-1. Open `chrome://extensions`
-2. Enable **Developer mode**
-3. Click **Load unpacked** and select the `build/` directory
+### Project layout
 
-To package for the Chrome Web Store, zip the contents of `build/`.
-
-## Roadmap
-
-- Add an options page to view, edit, import, and export blocked sites.
-- Add schedules: workdays, date ranges, holidays, and temporary detox blocks.
-- Track blocked visit attempts by site, day, and rolling 24-hour window.
-- Add a one-time allow flow with a required reason such as `work` or `study`.
-- Store block/unblock history locally and optionally show stats on the block
-  page.
-- Add an optional custom new tab replacement with user-configurable widgets and
-  layout.
-- Add tests for host normalization, rule generation, and unblock redirects.
-- Add CI for typecheck, build, and extension artifact packaging.
+```
+src/
+  manifest.json          Manifest V3 configuration
+  service-worker.ts      Background service worker
+  lib/blocklist.ts       Local storage and dynamic redirect rules
+  lib/messages.ts        Typed messaging helpers
+  popup/                 Toolbar popup
+  blocked/               Block page and unlist countdown
+icons/                   Extension icons
+build.mjs                esbuild build script
+```
 
 ## License
 
-MIT — see the `LICENSE` file.
+[MIT](LICENSE). Based on the original [rahulgi/Blacklist](https://github.com/rahulgi/Blacklist).
