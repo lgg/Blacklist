@@ -1,0 +1,68 @@
+name: Release
+
+on:
+  push:
+    branches: [master]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: blacklist-release
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+          package-manager-cache: false
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run build
+      - name: Validate and package extension
+        id: package
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="$(node -p "require('./package.json').version")"
+          manifest_version="$(node -p "require('./build/manifest.json').version")"
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          test "$version" = "$manifest_version"
+          for file in manifest.json service-worker.js popup.html popup.js popup.css blocked.html blocked.js blocked.css icons/icon.16.png icons/icon.48.png icons/icon.128.png; do
+            test -s "build/$file"
+          done
+          cp LICENSE build/LICENSE
+          asset="blacklist-v$version.zip"
+          (cd build && zip -qr "../$asset" .)
+          unzip -t "$asset"
+          echo "tag=v$version" >> "$GITHUB_OUTPUT"
+          echo "asset=$asset" >> "$GITHUB_OUTPUT"
+      - name: Publish new version to GitHub Releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ steps.package.outputs.tag }}
+          ASSET: ${{ steps.package.outputs.asset }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release $TAG already exists; bump the version for a new release."
+            exit 0
+          fi
+          # Never attach a build to an existing tag pointing at another commit.
+          existing="$(gh api "repos/$GH_REPO/git/ref/tags/$TAG" --jq .object.sha 2>/dev/null || true)"
+          if [[ -n "$existing" && "$existing" != "$GITHUB_SHA" ]]; then
+            echo "Tag $TAG already points to another object; refusing to publish."
+            exit 1
+          fi
+          gh release create "$TAG" "$ASSET" --target "$GITHUB_SHA" --title "Blacklist $TAG" --notes "Prebuilt Chromium extension. Download the ZIP, extract it, open chrome://extensions, enable Developer mode, and select Load unpacked. Choose the extracted folder containing manifest.json. No local build required."
