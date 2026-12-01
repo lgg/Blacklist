@@ -60,7 +60,7 @@ jobs:
             exit 0
           fi
           # Never attach a build to an existing tag pointing at another commit.
-          existing="$(gh api "repos/$GH_REPO/git/ref/tags/$TAG" --jq .object.sha 2>/dev/null || true)"
+          existing="$(git ls-remote --refs --tags origin "refs/tags/$TAG" | cut -f1)"
           if [[ -n "$existing" && "$existing" != "$GITHUB_SHA" ]]; then
             echo "Tag $TAG already points to another object; refusing to publish."
             exit 1
