@@ -10,7 +10,7 @@ A lightweight website blocker for Chromium browsers.<br>Stay focused with a simp
 
 [![DOWNLOAD EXTENSION](https://img.shields.io/badge/DOWNLOAD%20EXTENSION-dc2626?style=for-the-badge)](https://github.com/lgg/Blacklist/releases/latest)
 
-[![Version v2.0.0](https://img.shields.io/badge/version-v2.0.0-dc2626)](package.json)
+[![Version v2.0.1](https://img.shields.io/badge/version-v2.0.1-dc2626)](package.json)
 [![License MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 ![Manifest V3](https://img.shields.io/badge/manifest-V3-555)
 ![Platform Chromium](https://img.shields.io/badge/platform-Chromium-555)
