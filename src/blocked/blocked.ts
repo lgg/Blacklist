@@ -1,14 +1,7 @@
-/**
- * The page a blocked navigation lands on. It preserves the original UX: an
- * "unlist" action that forces a 10-second wait (with a cancel button) before
- * the site is removed from the blacklist and you're redirected back to it.
- */
-
-import { getLastBlockedUrl, normalizeHost } from "../lib/blocklist.js";
+import { blockedTarget, matchingHosts } from "../lib/blocklist.js";
 import { sendMessage } from "../lib/messages.js";
 
 const UNLIST_SECONDS = 10;
-
 const motivationPhrases = [
   "Не теряй время",
   "Ничего страшного нет, просто начни",
@@ -51,69 +44,97 @@ const messageEl = document.getElementById("message") as HTMLHeadingElement;
 const siteEl = document.getElementById("site") as HTMLParagraphElement;
 const actionsEl = document.getElementById("actions") as HTMLDivElement;
 const countdownEl = document.getElementById("countdown") as HTMLDivElement;
-const countdownTextEl = document.getElementById(
-  "countdownText",
-) as HTMLParagraphElement;
+const countdownTextEl = document.getElementById("countdownText") as HTMLParagraphElement;
+const errorEl = document.getElementById("error") as HTMLParagraphElement;
 const unlistEl = document.getElementById("unlist") as HTMLButtonElement;
 const cancelEl = document.getElementById("cancel") as HTMLButtonElement;
 
-const params = new URLSearchParams(location.search);
-const host = normalizeHost(params.get("site") ?? "");
-
-function renderMessage(): void {
-  messageEl.textContent =
-    motivationPhrases[Math.floor(Math.random() * motivationPhrases.length)] ??
-    "Не теряй время";
-  siteEl.textContent = host
-    ? `${host} is blacklisted.`
-    : "This site is blacklisted.";
-}
-
+const target = blockedTarget(location.href);
 let interval: number | undefined;
+let pending = false;
+let alreadyUnlisted = false;
 
-function startCountdown(): void {
-  if (!host) return;
-  actionsEl.hidden = true;
-  countdownEl.hidden = false;
-
-  let remaining = UNLIST_SECONDS;
-  const tick = (): void => {
-    countdownTextEl.textContent = `Unlisting ${host} in ${remaining} second${
-      remaining === 1 ? "" : "s"
-    }...`;
-    if (remaining <= 0) {
-      window.clearInterval(interval);
-      void finishUnlist();
-      return;
-    }
-    remaining -= 1;
-  };
-
-  tick();
-  interval = window.setInterval(tick, 1000);
+function showError(error: unknown): void {
+  errorEl.textContent = error instanceof Error ? error.message : String(error);
+  errorEl.hidden = false;
 }
 
-function cancelCountdown(): void {
+function reset(): void {
   window.clearInterval(interval);
+  interval = undefined;
   countdownEl.hidden = true;
   actionsEl.hidden = false;
+  cancelEl.disabled = false;
+  unlistEl.disabled = false;
 }
 
 async function finishUnlist(): Promise<void> {
-  countdownTextEl.textContent = `Unlisting ${host}...`;
-  const redirectUrl = (await getLastBlockedUrl(host)) ?? `https://${host}/`;
-  const ack = await sendMessage({ type: "unblock", host });
-  if (!ack.ok) {
-    countdownTextEl.textContent = ack.error ?? "Failed to unlist. Try again.";
-    actionsEl.hidden = false;
-    countdownEl.hidden = true;
+  if (!target || pending) return;
+  pending = true;
+  cancelEl.disabled = true;
+  unlistEl.disabled = true;
+  countdownTextEl.textContent = "Unlisting...";
+  try {
+    await sendMessage({ type: "unblock" });
+    location.replace(target.url);
+  } catch (error) {
+    reset();
+    showError(error);
+  } finally {
+    pending = false;
+  }
+}
+
+function startCountdown(): void {
+  if (!target || interval !== undefined || pending) return;
+  if (alreadyUnlisted) {
+    location.replace(target.url);
     return;
   }
-  // Rule is gone; navigating back to the site will no longer be redirected.
-  location.replace(redirectUrl);
+  errorEl.hidden = true;
+  actionsEl.hidden = true;
+  countdownEl.hidden = false;
+  const deadline = performance.now() + UNLIST_SECONDS * 1000;
+  const tick = (): void => {
+    const remaining = Math.max(0, Math.ceil((deadline - performance.now()) / 1000));
+    countdownTextEl.textContent = "Unlisting " + target.host + " in " + remaining + " s...";
+    if (remaining === 0) {
+      window.clearInterval(interval);
+      interval = undefined;
+      void finishUnlist();
+    }
+  };
+  interval = window.setInterval(tick, 100);
+  tick();
+}
+
+async function render(): Promise<void> {
+  messageEl.textContent = motivationPhrases[Math.floor(Math.random() * motivationPhrases.length)] ?? "Не теряй время";
+  if (!target) {
+    siteEl.textContent = "No valid blocked website.";
+    unlistEl.disabled = true;
+    return;
+  }
+  siteEl.textContent = target.host + " is blacklisted.";
+  unlistEl.disabled = true;
+  try {
+    const matches = matchingHosts(await sendMessage({ type: "get" }), target.host);
+    alreadyUnlisted = matches.length === 0;
+    if (alreadyUnlisted) {
+      siteEl.textContent = target.host + " is no longer blacklisted.";
+      unlistEl.textContent = "Continue to site";
+    } else if (matches.length > 1 || matches[0] !== target.host) {
+      siteEl.textContent = "Blocked by: " + matches.join(", ");
+      unlistEl.textContent = "Unlist matching sites";
+    }
+  } catch (error) {
+    showError(error);
+  } finally {
+    unlistEl.disabled = false;
+  }
 }
 
 unlistEl.addEventListener("click", startCountdown);
-cancelEl.addEventListener("click", cancelCountdown);
-
-renderMessage();
+cancelEl.addEventListener("click", () => { if (!pending) reset(); });
+window.addEventListener("pagehide", () => window.clearInterval(interval));
+void render();

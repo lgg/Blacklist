@@ -10,7 +10,7 @@ A lightweight website blocker for Chromium browsers.<br>Stay focused with a simp
 
 [![DOWNLOAD EXTENSION](https://img.shields.io/badge/DOWNLOAD%20EXTENSION-dc2626?style=for-the-badge)](https://github.com/lgg/Blacklist/releases/latest)
 
-[![Version v2.0.1](https://img.shields.io/badge/version-v2.0.1-dc2626)](package.json)
+[![Version v2.0.2](https://img.shields.io/badge/version-v2.0.2-dc2626)](package.json)
 [![License MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 ![Manifest V3](https://img.shields.io/badge/manifest-V3-555)
 ![Platform Chromium](https://img.shields.io/badge/platform-Chromium-555)
@@ -27,8 +27,10 @@ Blacklist is a simple, standalone website blocker designed to reduce distraction
 
 - Block a website from the extension's toolbar popup.
 - Redirect blocked main-frame navigations to a local, dark-themed block page with motivational messages.
-- Unlist a website from the blocked page after a cancellable 10-second countdown and return to the original URL.
-- Keep the blocklist in local extension storage.
+- Unlist a website from the blocked page after a cancellable 10-second countdown and return to the intercepted HTTP(S) URL (the browser may omit the original fragment).
+- Keep the blocklist in persistent browser rules, without storing a separate browsing history. Existing lists are migrated automatically.
+
+Blocking a host also blocks its subdomains. Leading `www.` labels are normalized for multi-label domains; other subdomains are kept distinct. Unlisting removes all entries that match the blocked host. Clearing the entire list requires confirmation.
 
 Blacklist is intentionally minimal. It blocks website navigations rather than individual ads or network requests.
 
@@ -49,7 +51,7 @@ To disable blocking entirely, toggle off Blacklist on your browser's extensions 
 3. Open `chrome://extensions` (or your Chromium browser's extensions page), enable **Developer mode**, and select **Load unpacked**.
 4. Select the extracted folder containing `manifest.json`.
 
-No Git, Node.js or local build is required. The same ZIP works across supported desktop operating systems. To update, replace the files in the same folder and reload the extension; keep the folder path unchanged to retain local extension data.
+No Git, Node.js or local build is required. The same ZIP works across desktop operating systems with Chromium 120 or newer. To update, replace the files in the same folder and reload the extension; keep the folder path unchanged to retain local extension data.
 
 ### Build from source
 
@@ -95,9 +97,10 @@ npm ci
 npm run build      # Build into build/
 npm run watch      # Rebuild on changes
 npm run typecheck  # TypeScript checks
+npm test           # Unit and regression tests
 ```
 
-To package the extension for distribution, zip the contents of `build/`. The [release workflow](.github/workflows/release.yml) checks types, builds the extension and publishes a versioned ZIP to GitHub Releases. New release versions are taken from `package.json` and must match the extension manifest.
+To package the extension for distribution, zip the contents of `build/`. The [release workflow](.github/workflows/release.yml) checks types, runs tests, builds the extension and publishes a versioned ZIP to GitHub Releases. New release versions are taken from `package.json` and must match the extension manifest. Pull requests are validated before merging; only master publishes releases.
 
 ### Project layout
 
@@ -105,7 +108,7 @@ To package the extension for distribution, zip the contents of `build/`. The [re
 src/
   manifest.json          Manifest V3 configuration
   service-worker.ts      Background service worker
-  lib/blocklist.ts       Local storage and dynamic redirect rules
+  lib/blocklist.ts       Persistent dynamic rules and legacy migration
   lib/messages.ts        Typed messaging helpers
   popup/                 Toolbar popup
   blocked/               Block page and unlist countdown

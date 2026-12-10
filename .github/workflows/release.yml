@@ -3,20 +3,24 @@ name: Release
 on:
   push:
     branches: [master]
+  pull_request:
+    branches: [master]
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
-  group: blacklist-release
+  group: blacklist-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
   build:
-    if: github.ref == 'refs/heads/master'
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    outputs:
+      tag: ${{ steps.package.outputs.tag }}
+      asset: ${{ steps.package.outputs.asset }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -27,6 +31,7 @@ jobs:
           package-manager-cache: false
       - run: npm ci
       - run: npm run typecheck
+      - run: npm test
       - run: npm run build
       - name: Validate and package extension
         id: package
@@ -37,7 +42,10 @@ jobs:
           manifest_version="$(node -p "require('./build/manifest.json').version")"
           [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
           test "$version" = "$manifest_version"
-          for file in manifest.json service-worker.js popup.html popup.js popup.css blocked.html blocked.js blocked.css icons/icon.16.png icons/icon.48.png icons/icon.128.png; do
+          test "$version" = "$(node -p "require('./package-lock.json').version")"
+          test "$version" = "$(node -p "require('./package-lock.json').packages[''].version")"
+          grep -Fq "Version v$version" README.md
+          for file in manifest.json service-worker.js popup.html popup.js popup.css blocked.html blocked.js blocked.css icons/icon.16.png icons/icon.48.png icons/icon.128.png icons/icon.large.png; do
             test -s "build/$file"
           done
           cp LICENSE build/LICENSE
@@ -46,12 +54,31 @@ jobs:
           unzip -t "$asset"
           echo "tag=v$version" >> "$GITHUB_OUTPUT"
           echo "asset=$asset" >> "$GITHUB_OUTPUT"
+      - name: Upload validated package
+        uses: actions/upload-artifact@v6
+        with:
+          name: blacklist-package
+          path: ${{ steps.package.outputs.asset }}
+  publish:
+    if: github.ref == 'refs/heads/master' && github.event_name != 'pull_request'
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v7
+        with:
+          name: blacklist-package
       - name: Publish new version to GitHub Releases
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          TAG: ${{ steps.package.outputs.tag }}
-          ASSET: ${{ steps.package.outputs.asset }}
+          TAG: ${{ needs.build.outputs.tag }}
+          ASSET: ${{ needs.build.outputs.asset }}
         shell: bash
         run: |
           set -euo pipefail

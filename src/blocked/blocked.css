@@ -88,3 +88,5 @@ body {
   color: var(--danger-fg);
   font-weight: 600;
 }
+
+.btn:disabled { opacity: 0.5; cursor: default; }

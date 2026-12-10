@@ -1,191 +1,163 @@
-/**
- * Shared blocklist logic: persistence in chrome.storage.local and the
- * declarativeNetRequest (DNR) dynamic rules that actually do the blocking.
- *
- * Manifest V3 removed blocking webRequest, so instead of intercepting each
- * request in a background page we install one DNR redirect rule per blocked
- * host. Any top-level navigation to a blocked host is redirected to the
- * extension's blocked.html page.
- */
-
-const STORAGE_KEY = "blockedSites";
-const LEGACY_STORAGE_KEY = "blocked";
-const LAST_BLOCKED_URLS_KEY = "lastBlockedUrls";
-let migrationPromise: Promise<void> | undefined;
-
-/** Page (inside the extension) that a blocked navigation is redirected to. */
 export const BLOCKED_PAGE = "blocked.html";
+const LEGACY_KEYS = ["blockedSites", "blocked", "lastBlockedUrls"];
+const RULE_ID = 1;
 
-/**
- * Normalize a hostname so that, e.g., "www.example.com" and "example.com" are
- * treated the same. DNR's `requestDomains` already matches subdomains, so by
- * stripping a leading "www." we block the registrable domain and everything
- * under it.
- */
-export function normalizeHost(host: string): string {
-  return host.replace(/^www\./i, "").toLowerCase();
-}
-
-/** Extract a normalized, blockable host from a URL, or null if not http(s). */
-export function hostFromUrl(url: string): string | null {
+export function normalizeHost(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const input = value.trim();
+  if (!input || /[\s/@?#\\%]/.test(input)) return null;
+  if (input.includes(":") && !/^\[[\da-f:.]+\]$/i.test(input)) return null;
   try {
-    const { protocol, hostname } = new URL(url);
-    if (protocol !== "http:" && protocol !== "https:") return null;
-    if (!hostname) return null;
-    return normalizeHost(hostname);
+    const host = new URL("https://" + input).hostname.toLowerCase();
+    if (host.startsWith("[")) return host;
+    const canonical = host.replace(/\.$/, "");
+    const normalized = canonical.replace(/^(?:www\.)+(?=[^.]+\.)/, "");
+    if (normalized.length > 253 || !normalized.split(".").every(
+      label => /^[a-z0-9](?:[a-z0-9_-]{0,61}[a-z0-9])?$/i.test(label),
+    )) return null;
+    return normalized;
   } catch {
     return null;
   }
 }
 
-function normalizeStoredHost(value: string): string | null {
-  const fromUrl = hostFromUrl(value);
-  if (fromUrl) return fromUrl;
-
-  const candidate = normalizeHost(value.trim().replace(/\/.*$/, ""));
-  return candidate && !candidate.includes(" ") ? candidate : null;
+export function hostFromUrl(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  try {
+    const url = new URL(value);
+    return url.protocol === "http:" || url.protocol === "https:"
+      ? normalizeHost(url.hostname) : null;
+  } catch {
+    return null;
+  }
 }
 
-/** Read the current list of blocked hosts. */
-export async function getBlockedSites(): Promise<string[]> {
-  await migrateLegacyStorage();
-  return readBlockedSites();
+export function matchingHosts(sites: readonly string[], host: string): string[] {
+  return sites.filter(site => host === site ||
+    (!site.startsWith("[") && !/^\d+(?:\.\d+){3}$/.test(site) &&
+      host.endsWith("." + site)));
 }
 
-async function readBlockedSites(): Promise<string[]> {
-  const items = await chrome.storage.local.get(STORAGE_KEY);
-  const sites = items[STORAGE_KEY];
-  return Array.isArray(sites) ? (sites as string[]) : [];
+function legacyHost(value: unknown): string | null {
+  const direct = hostFromUrl(value) ?? normalizeHost(value);
+  if (direct || typeof value !== "string" || value.includes("://")) return direct;
+  const hostname = value.trim().split("/", 1)[0];
+  return normalizeHost(hostname);
 }
 
-/** Convert the old MV2 `blocked` URL list into the MV3 host-only list. */
-export async function migrateLegacyStorage(): Promise<void> {
-  migrationPromise ??= (async () => {
-    const items = await chrome.storage.local.get([
-      STORAGE_KEY,
-      LEGACY_STORAGE_KEY,
-    ]);
-    const current = Array.isArray(items[STORAGE_KEY])
-      ? (items[STORAGE_KEY] as string[])
-      : [];
-    const legacy = Array.isArray(items[LEGACY_STORAGE_KEY])
-      ? (items[LEGACY_STORAGE_KEY] as string[])
-      : [];
-
-    if (legacy.length === 0) return;
-
-    const sites = [...new Set([...current, ...legacy].map(normalizeStoredHost))]
-      .filter((site): site is string => Boolean(site))
-      .sort();
-
-    await chrome.storage.local.set({ [STORAGE_KEY]: sites });
-    await chrome.storage.local.remove(LEGACY_STORAGE_KEY);
-  })();
-
-  await migrationPromise;
+function unique(values: unknown[]): string[] {
+  return [...new Set(values.map(legacyHost)
+    .filter((host): host is string => host !== null))].sort();
 }
 
-async function getLastBlockedUrls(): Promise<Record<string, string>> {
-  const items = await chrome.storage.local.get(LAST_BLOCKED_URLS_KEY);
-  const urls = items[LAST_BLOCKED_URLS_KEY];
-  return urls && typeof urls === "object"
-    ? (urls as Record<string, string>)
-    : {};
+export function blockedTarget(pageUrl: string): { host: string; url: string } | null {
+  try {
+    const page = new URL(pageUrl);
+    const original = page.hash.slice(1);
+    const originalHost = hostFromUrl(original);
+    if (originalHost) return { host: originalHost, url: new URL(original).href };
+    // Existing block pages from versions before 2.0.2 contain only a host.
+    const host = normalizeHost(page.searchParams.get("site"));
+    return host ? { host, url: "https://" + host + "/" } : null;
+  } catch {
+    return null;
+  }
 }
 
-async function setBlockedSites(sites: string[]): Promise<void> {
-  await chrome.storage.local.set({ [STORAGE_KEY]: sites });
-}
-
-/** Is the given URL currently blocked? */
-export async function isBlocked(url: string): Promise<boolean> {
-  const host = hostFromUrl(url);
-  if (!host) return false;
-  const sites = await getBlockedSites();
-  return sites.includes(host);
-}
-
-/** Remember the exact URL that triggered the block page for a host. */
-export async function rememberBlockedNavigation(url: string): Promise<void> {
-  const host = hostFromUrl(url);
-  if (!host) return;
-  const urls = await getLastBlockedUrls();
-  urls[host] = url;
-  await chrome.storage.local.set({ [LAST_BLOCKED_URLS_KEY]: urls });
-}
-
-/** Read the last blocked URL for a host so unlisting can return to it. */
-export async function getLastBlockedUrl(host: string): Promise<string | null> {
-  const normalized = normalizeHost(host);
-  const urls = await getLastBlockedUrls();
-  const url = urls[normalized];
-  return typeof url === "string" ? url : null;
-}
-
-/** Drop a stored blocked URL once it has been used. */
-export async function clearLastBlockedUrl(host: string): Promise<void> {
-  const normalized = normalizeHost(host);
-  const urls = await getLastBlockedUrls();
-  delete urls[normalized];
-  await chrome.storage.local.set({ [LAST_BLOCKED_URLS_KEY]: urls });
-}
-
-/** Build the full DNR ruleset from a list of hosts. */
-function buildRules(sites: string[]): chrome.declarativeNetRequest.Rule[] {
-  return sites.map((host, index) => ({
-    id: index + 1,
+export function buildRules(sites: string[]): chrome.declarativeNetRequest.Rule[] {
+  if (!sites.length) return [];
+  return [{
+    id: RULE_ID,
     priority: 1,
     action: {
       type: chrome.declarativeNetRequest.RuleActionType.REDIRECT,
-      redirect: {
-        url: chrome.runtime.getURL(
-          `${BLOCKED_PAGE}?site=${encodeURIComponent(host)}`,
-        ),
-      },
+      redirect: { regexSubstitution: chrome.runtime.getURL(BLOCKED_PAGE) + "#\\0" },
     },
     condition: {
-      requestDomains: [host],
+      requestDomains: sites,
+      regexFilter: "^https?://.*",
       resourceTypes: [chrome.declarativeNetRequest.ResourceType.MAIN_FRAME],
     },
-  }));
+  }];
 }
 
-/**
- * Replace all of the extension's dynamic rules with a fresh set derived from
- * storage. Safe to call on startup and after every change.
- */
-export async function syncRules(): Promise<void> {
-  const sites = await getBlockedSites();
-  const existing = await chrome.declarativeNetRequest.getDynamicRules();
+function hostsFromRules(rules: chrome.declarativeNetRequest.Rule[]): string[] {
+  return unique(rules.flatMap(rule => rule.condition.requestDomains ?? []));
+}
+
+async function replaceRules(
+  previous: chrome.declarativeNetRequest.Rule[], sites: string[],
+): Promise<void> {
+  // DNR applies the removals and additions atomically. No second persistent
+  // blocklist is written, so a failed update leaves the previous list intact.
   await chrome.declarativeNetRequest.updateDynamicRules({
-    removeRuleIds: existing.map((rule) => rule.id),
+    removeRuleIds: previous.map(rule => rule.id),
     addRules: buildRules(sites),
   });
 }
 
-/** Add a host to the blocklist (idempotent) and refresh the rules. */
-export async function blockHost(host: string): Promise<void> {
-  const normalized = normalizeHost(host);
-  const sites = await getBlockedSites();
-  if (!sites.includes(normalized)) {
-    sites.push(normalized);
-    await setBlockedSites(sites);
+let initialized = false;
+let tail: Promise<unknown> = Promise.resolve();
+
+function serialize<T>(operation: () => Promise<T>): Promise<T> {
+  const result = tail.then(operation);
+  tail = result.then(() => undefined, () => undefined);
+  return result;
+}
+
+async function initialize(): Promise<void> {
+  if (initialized) return;
+  const items = await chrome.storage.local.get(LEGACY_KEYS);
+  const rules = await chrome.declarativeNetRequest.getDynamicRules();
+  const stored = items["blockedSites"];
+  const legacy = items["blocked"];
+  const oldRules = rules.some(rule =>
+    rule.action.redirect?.regexSubstitution !== chrome.runtime.getURL(BLOCKED_PAGE) + "#\\0");
+  if (Array.isArray(stored) || Array.isArray(legacy) || oldRules) {
+    // MV3 storage was authoritative before this release; recover old rules
+    // only when the old storage list is missing.
+    const sites = unique([
+      ...(Array.isArray(stored) ? stored : hostsFromRules(rules)),
+      ...(Array.isArray(legacy) ? legacy : []),
+    ]);
+    await replaceRules(rules, sites);
   }
-  await syncRules();
+  // Cleanup must succeed before mutations are accepted, otherwise a restart
+  // could resurrect entries from the old storage.
+  if (LEGACY_KEYS.some(key => Object.hasOwn(items, key))) {
+    await chrome.storage.local.remove(LEGACY_KEYS);
+  }
+  initialized = true;
 }
 
-/** Remove a host from the blocklist and refresh the rules. */
-export async function unblockHost(host: string): Promise<void> {
-  const normalized = normalizeHost(host);
-  const sites = (await getBlockedSites()).filter((s) => s !== normalized);
-  await setBlockedSites(sites);
-  await clearLastBlockedUrl(normalized);
-  await syncRules();
-}
+type Mutation = { type: "block" | "unblock"; host: string } | { type: "clear" | "get" };
 
-/** Clear the entire blocklist. */
-export async function clearAll(): Promise<void> {
-  await setBlockedSites([]);
-  await chrome.storage.local.remove(LAST_BLOCKED_URLS_KEY);
-  await syncRules();
+export function updateBlocklist(message: Mutation): Promise<string[]> {
+  return serialize(async () => {
+    await initialize();
+    const rules = await chrome.declarativeNetRequest.getDynamicRules();
+    const current = hostsFromRules(rules);
+    let next = current;
+    switch (message.type) {
+      case "get": return current;
+      case "clear": next = []; break;
+      case "block": {
+        const host = normalizeHost(message.host);
+        if (!host) throw new Error("Invalid website hostname.");
+        if (!matchingHosts(current, host).length) next = unique([...current, host]);
+        break;
+      }
+      case "unblock": {
+        const host = normalizeHost(message.host);
+        if (!host) throw new Error("Invalid website hostname.");
+        const matches = new Set(matchingHosts(current, host));
+        next = current.filter(site => !matches.has(site));
+        break;
+      }
+    }
+    if (next.length !== current.length || next.some((site, i) => site !== current[i])) {
+      await replaceRules(rules, next);
+    }
+    return next;
+  });
 }
