@@ -18,6 +18,9 @@ jobs:
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    outputs:
+      tag: ${{ steps.package.outputs.tag }}
+      asset: ${{ steps.package.outputs.asset }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -39,7 +42,10 @@ jobs:
           manifest_version="$(node -p "require('./build/manifest.json').version")"
           [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
           test "$version" = "$manifest_version"
-          for file in manifest.json service-worker.js popup.html popup.js popup.css blocked.html blocked.js blocked.css icons/icon.16.png icons/icon.48.png icons/icon.128.png; do
+          test "$version" = "$(node -p "require('./package-lock.json').version")"
+          test "$version" = "$(node -p "require('./package-lock.json').packages[''].version")"
+          grep -Fq "Version v$version" README.md
+          for file in manifest.json service-worker.js popup.html popup.js popup.css blocked.html blocked.js blocked.css icons/icon.16.png icons/icon.48.png icons/icon.128.png icons/icon.large.png; do
             test -s "build/$file"
           done
           cp LICENSE build/LICENSE
@@ -71,12 +77,11 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.build.outputs.tag }}
+          ASSET: ${{ needs.build.outputs.asset }}
         shell: bash
         run: |
           set -euo pipefail
-          version="$(node -p "require('./package.json').version")"
-          TAG="v$version"
-          ASSET="blacklist-$TAG.zip"
           if gh release view "$TAG" >/dev/null 2>&1; then
             echo "Release $TAG already exists; bump the version for a new release."
             exit 0

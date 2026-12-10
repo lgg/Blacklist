@@ -28,9 +28,9 @@ Blacklist is a simple, standalone website blocker designed to reduce distraction
 - Block a website from the extension's toolbar popup.
 - Redirect blocked main-frame navigations to a local, dark-themed block page with motivational messages.
 - Unlist a website from the blocked page after a cancellable 10-second countdown and return to the intercepted HTTP(S) URL (the browser may omit the original fragment).
-- Keep the blocklist in persistent browser rules, without storing a separate browsing history.
+- Keep the blocklist in persistent browser rules, without storing a separate browsing history. Existing lists are migrated automatically.
 
-Blocking a host also blocks its subdomains. A leading `www.` is normalized; other subdomains are kept distinct. Unlisting removes all entries that match the blocked host. Clearing the entire list requires confirmation.
+Blocking a host also blocks its subdomains. Leading `www.` labels are normalized for multi-label domains; other subdomains are kept distinct. Unlisting removes all entries that match the blocked host. Clearing the entire list requires confirmation.
 
 Blacklist is intentionally minimal. It blocks website navigations rather than individual ads or network requests.
 

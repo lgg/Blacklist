@@ -10,7 +10,8 @@ export function normalizeHost(value: unknown): string | null {
   try {
     const host = new URL("https://" + input).hostname.toLowerCase();
     if (host.startsWith("[")) return host;
-    const normalized = host.replace(/\.$/, "").replace(/^www\./, "");
+    const canonical = host.replace(/\.$/, "");
+    const normalized = canonical.replace(/^(?:www\.)+(?=[^.]+\.)/, "");
     if (normalized.length > 253 || !normalized.split(".").every(
       label => /^[a-z0-9](?:[a-z0-9_-]{0,61}[a-z0-9])?$/i.test(label),
     )) return null;
@@ -37,8 +38,15 @@ export function matchingHosts(sites: readonly string[], host: string): string[] 
       host.endsWith("." + site)));
 }
 
+function legacyHost(value: unknown): string | null {
+  const direct = hostFromUrl(value) ?? normalizeHost(value);
+  if (direct || typeof value !== "string" || value.includes("://")) return direct;
+  const hostname = value.trim().split("/", 1)[0];
+  return normalizeHost(hostname);
+}
+
 function unique(values: unknown[]): string[] {
-  return [...new Set(values.map(value => hostFromUrl(value) ?? normalizeHost(value))
+  return [...new Set(values.map(legacyHost)
     .filter((host): host is string => host !== null))].sort();
 }
 

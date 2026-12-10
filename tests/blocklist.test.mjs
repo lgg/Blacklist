@@ -4,7 +4,6 @@ import { build } from "esbuild";
 
 const result = await build({
   entryPoints: ["src/service-worker.ts"],
-  stdin: undefined,
   bundle: true,
   format: "esm",
   platform: "node",
@@ -57,6 +56,8 @@ test("host normalization and domain boundaries", async () => {
   const {normalizeHost, hostFromUrl, matchingHosts} = await load(library);
   assert.equal(normalizeHost("WWW.Example.COM."), "example.com");
   assert.equal(normalizeHost("bücher.de"), "xn--bcher-kva.de");
+  assert.equal(normalizeHost("www.com"), "www.com");
+  assert.equal(normalizeHost("www.www.example.com"), "example.com");
   for (const invalid of ["", "a b", "a/b", "a:80", "a@b", "-bad.com", "a..com", null, 2]) {
     assert.equal(normalizeHost(invalid), null);
   }
@@ -82,17 +83,17 @@ test("one redirect rule and independent original addresses", async () => {
 });
 
 test("legacy migration, concurrent changes and restart", async () => {
-  const env = fakeChrome({blockedSites: ["example.com", null], blocked: ["https://www.old.example/path"], lastBlockedUrls: {example: "secret"}});
+  const env = fakeChrome({blockedSites: ["example.com", null], blocked: ["https://www.old.example/path", "legacy.example/path"], lastBlockedUrls: {example: "secret"}});
   const {updateBlocklist} = await load(library);
   await Promise.all([
     updateBlocklist({type:"block", host:"one.example"}),
     updateBlocklist({type:"block", host:"two.example"}),
     updateBlocklist({type:"block", host:"video.example.com"}),
   ]);
-  assert.deepEqual(await updateBlocklist({type:"get"}), ["example.com", "old.example", "one.example", "two.example"]);
+  assert.deepEqual(await updateBlocklist({type:"get"}), ["example.com", "legacy.example", "old.example", "one.example", "two.example"]);
   assert.deepEqual(env.storage, {});
   const restarted = await load(library);
-  assert.deepEqual(await restarted.updateBlocklist({type:"get"}), ["example.com", "old.example", "one.example", "two.example"]);
+  assert.deepEqual(await restarted.updateBlocklist({type:"get"}), ["example.com", "legacy.example", "old.example", "one.example", "two.example"]);
   assert.equal(env.rules.length, 1);
 });
 
