@@ -146,7 +146,7 @@ async function initialize(): Promise<void> {
 type Mutation = { type: "block" | "unblock"; host: string } | { type: "clear" | "get" };
 
 async function addHost(host: string): Promise<void> {
-  for (;;) {
+  for (let attempt = 0; attempt < 8; attempt++) {
     const rules = await readRules();
     if (matchingHosts(hostsFromRules(rules), host).length) return;
     const [rule] = buildRules([host], new Set(rules.map(rule => rule.id)));
@@ -163,6 +163,7 @@ async function addHost(host: string): Promise<void> {
       // The browser rejected an ID claimed concurrently; allocate a new one.
     }
   }
+  throw new Error("Could not allocate a unique browser rule ID; try again.");
 }
 
 export function updateBlocklist(message: Mutation): Promise<string[]> {

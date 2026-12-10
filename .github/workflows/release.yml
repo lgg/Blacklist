@@ -17,7 +17,9 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
+    env:
+      PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/blacklist-chromium
     outputs:
       tag: ${{ steps.package.outputs.tag }}
       asset: ${{ steps.package.outputs.asset }}
@@ -39,7 +41,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          export CHROMIUM="$(find "$HOME/.cache/ms-playwright" -type f -path '*/chrome-linux64/chrome' -print -quit)"
+          export CHROMIUM="$(find "$PLAYWRIGHT_BROWSERS_PATH" -type f -path '*/chrome-linux64/chrome' -print -quit)"
           test -x "$CHROMIUM"
           npm run test:browser
       - name: Validate and package extension

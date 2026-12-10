@@ -97,7 +97,6 @@ async function refresh(): Promise<void> {
     const matches = await readMatches();
     if (!pending && interval === undefined) {
       updateStatus(matches);
-      errorEl.hidden = true;
     }
   } catch (error) {
     if (!pending) showError(error);
@@ -129,7 +128,7 @@ async function startCountdown(): Promise<void> {
   try {
     // Recheck the shared rules at the moment of the action, not the state
     // captured when this tab was originally redirected.
-    const matches = await readMatches();
+    const matches = matchingHosts(await sendMessage({ type: "get" }), target.host);
     updateStatus(matches);
     if (!matches.length) {
       location.replace(target.url);
@@ -188,7 +187,6 @@ document.addEventListener("visibilitychange", scheduleRefresh);
 window.addEventListener("focus", () => void refresh());
 window.addEventListener("pagehide", () => {
   stopRefresh();
-  window.clearInterval(interval);
-  interval = undefined;
+  if (!pending) reset();
 });
 window.addEventListener("pageshow", scheduleRefresh);

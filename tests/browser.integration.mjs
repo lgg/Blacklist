@@ -79,11 +79,15 @@ test("real Chromium: redirects, cancellation, countdown, cross-tab state and inc
   child.stderr.on("data", data => { stderr = (stderr + data).slice(-6000); });
   let cdp;
   t.after(async () => {
-    if (cdp) cdp.close();
+    if (cdp) {
+      try { await cdp.call("Browser.close"); } catch { /* Browser may have exited already. */ }
+      cdp.close();
+    }
     if (child.exitCode === null && !launchError) {
       const exited = new Promise(ok => child.once("exit", ok));
-      child.kill("SIGKILL");
-      await exited;
+      child.kill("SIGTERM");
+      await Promise.race([exited, sleep(3000)]);
+      if (child.exitCode === null && child.signalCode === null) { child.kill("SIGKILL"); await exited; }
     }
     server.closeAllConnections();
     await new Promise(ok => server.close(ok));
