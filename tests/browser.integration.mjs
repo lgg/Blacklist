@@ -166,10 +166,19 @@ test("real Chromium: redirects, cancellation, countdown, cross-tab state and inc
   const text = (page, selector) => page.evaluate("document.querySelector(" + JSON.stringify(selector) + ").textContent");
   const visible = (page, selector) => page.evaluate("!document.querySelector(" + JSON.stringify(selector) + ").hidden");
 
-  assert.deepEqual(await setBlock(popup, host), [host]);
   const first = await open();
+  await navigate(first, a, href => href === a);
+  const {targetId: popupId} = await call("Target.createTarget", {url:"about:blank", background:true});
+  const actualPopup = await attach(popupId);
+  await call("Target.activateTarget", {targetId:first.targetId});
+  await navigate(actualPopup, root + "popup.html", href => href === root + "popup.html");
+  await until(async () => (await text(actualPopup,"#primary")) === "Blacklist this site" &&
+    await visible(actualPopup,"#primary"), "toolbar popup sees active website");
+  await click(actualPopup,"#primary");
+  await until(async () => blocked(await first.evaluate("location.href")), "popup button blocks and reloads active tab");
+  assert.deepEqual((await message(popup,{type:"get"})).sites,[host]);
   const second = await open();
-  await navigate(first, a, blocked);
+  await until(async () => blocked(await first.evaluate("location.href")), "first tab blocked");
   await navigate(second, b, blocked);
   assert.equal(await first.evaluate("location.hash.slice(1)"), a);
   assert.equal(await second.evaluate("location.hash.slice(1)"), b);
@@ -180,13 +189,13 @@ test("real Chromium: redirects, cancellation, countdown, cross-tab state and inc
   await click(second,"#cancel");
   assert.equal(await visible(second,"#countdown"), false);
   assert.deepEqual((await message(popup,{type:"get"})).sites,[host]);
+  const start = performance.now();
   await click(second,"#unlist");
   await until(() => visible(second,"#countdown"), "second countdown appears");
-  const start = Date.now();
   await sleep(1200);
   assert.equal(await second.evaluate("location.href.startsWith(" + JSON.stringify(root) + ")"), true);
   await until(async () => await second.evaluate("location.href") === b, "unlist returns to exact subdomain URL", 20000);
-  assert.ok(Date.now() - start >= 8500, "unlisting must wait ten seconds");
+  assert.ok(performance.now() - start >= 10000, "unlisting must wait ten seconds");
   assert.deepEqual((await message(popup,{type:"get"})).sites,[]);
   await call("Target.activateTarget", {targetId:first.targetId});
   await until(async () => (await text(first,"#unlist")) === "Continue to site", "other tab reflects unlisting");

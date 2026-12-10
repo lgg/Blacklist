@@ -3,7 +3,7 @@
 // that can be loaded unpacked in Chrome or packaged for distribution.
 
 import * as esbuild from "esbuild";
-import { cp, mkdir, rm } from "node:fs/promises";
+import { cp, mkdir, readdir, readFile, rm } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -28,6 +28,7 @@ const staticAssets = [
 ];
 
 async function copyStatic() {
+  await rm(resolve(outdir, "icons"), { recursive: true, force: true });
   await Promise.all(
     staticAssets.map(([from, to]) =>
       cp(resolve(root, from), resolve(outdir, to), { recursive: true }),
@@ -38,6 +39,23 @@ async function copyStatic() {
 const copyStaticPlugin = {
   name: "copy-static",
   setup(build) {
+    if (watch) {
+      build.onLoad({filter: /[/\\]service-worker\.ts$/}, async args => {
+        const icons = resolve(root, "icons");
+        const iconFiles = await readdir(icons, {recursive:true, withFileTypes:true});
+        return {
+          contents: await readFile(args.path, "utf8"),
+          loader: "ts",
+          resolveDir: dirname(args.path),
+          watchFiles: [
+            ...staticAssets.filter(([from]) => from !== "icons").map(([from]) => resolve(root, from)),
+            ...iconFiles.filter(file => file.isFile()).map(file => resolve(file.parentPath, file.name)),
+          ],
+          watchDirs: [icons, ...iconFiles.filter(file => file.isDirectory())
+            .map(file => resolve(file.parentPath, file.name))],
+        };
+      });
+    }
     build.onEnd(async (result) => {
       if (result.errors.length === 0) {
         await copyStatic();
@@ -48,6 +66,7 @@ const copyStaticPlugin = {
 };
 
 const options = {
+  absWorkingDir: root,
   entryPoints,
   outdir,
   bundle: true,

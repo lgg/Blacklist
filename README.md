@@ -10,12 +10,12 @@ A lightweight website blocker for Chromium browsers.<br>Stay focused with a simp
 
 [![DOWNLOAD EXTENSION](https://img.shields.io/badge/DOWNLOAD%20EXTENSION-dc2626?style=for-the-badge)](https://github.com/lgg/Blacklist/releases/latest)
 
-[![Version v2.0.3](https://img.shields.io/badge/version-v2.0.3-dc2626)](package.json)
+[![Version v2.0.4](https://img.shields.io/badge/version-v2.0.4-dc2626)](package.json)
 [![License MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 ![Manifest V3](https://img.shields.io/badge/manifest-V3-555)
 ![Platform Chromium](https://img.shields.io/badge/platform-Chromium-555)
 
-[Features](#features) · [Installation](#installation) · [Development](#development) · [Looking for more features?](#looking-for-more-features)
+[Website](https://lgg.github.io/Blacklist/) · [Features](#features) · [Installation](#installation) · [Development](#development) · [Looking for more features?](#looking-for-more-features)
 
 </div>
 
@@ -30,7 +30,7 @@ Blacklist is a simple, standalone website blocker designed to reduce distraction
 - Unlist a website from the blocked page after a cancellable 10-second countdown and return to the intercepted HTTP(S) URL (the browser may omit the original fragment).
 - Keep the blocklist in persistent browser rules, without storing a separate browsing history. Existing lists are migrated automatically in a normal window.
 
-Enable **Allow in Incognito** on the extension's details page to use Blacklist in private windows; the blocklist is shared, but no browsing history is stored. Chromium limits dynamic regex rules to 1,000 per extension, so the blocklist supports up to 1,000 hosts.
+Enable **Allow in Incognito** on the extension's details page to use Blacklist in private windows; the blocklist is shared, but no browsing history is stored. Chromium limits independent dynamic regex rules to 1,000. Larger lists from previous versions are preserved and remain blocked; remove entries or clear the list in a normal window until the list fits within the limit.
 
 Blocking a host also blocks its subdomains. Leading `www.` labels are normalized for multi-label domains; other subdomains are kept distinct. Unlisting removes all entries that match the blocked host. Clearing the entire list requires confirmation.
 
@@ -57,7 +57,7 @@ No Git, Node.js or local build is required. The same ZIP works across desktop op
 
 ### Build from source
 
-Install Git and Node.js (with npm), then build the extension from source:
+Install Git and Node.js 22 or newer (with npm), then build the extension from source:
 
 ```sh
 git clone https://github.com/lgg/Blacklist.git
@@ -97,10 +97,11 @@ The original Blacklist extension dates back to 2012. This fork was modernized in
 ```sh
 npm ci
 npm run build      # Build into build/
-npm run watch      # Rebuild on changes
+npm run watch      # Rebuild on code and static asset changes
 npm run typecheck  # TypeScript checks
 npm test           # Unit and regression tests
-# With Chromium installed and CHROMIUM pointing to its executable:
+# With Chromium installed and CHROMIUM pointing to its executable
+# (use Chrome for Testing 145+ for the DevTools installation API):
 npm run test:browser
 ```
 
@@ -124,7 +125,7 @@ build.mjs                esbuild build script
 
 ### Project website
 
-The static website lives in `docs/` on `master`. In repository **Settings → Pages**, choose **Deploy from a branch**, `master`, and `/docs`, then save. A separate `gh-pages` branch and a deployment npm package are not needed.
+The [project website](https://lgg.github.io/Blacklist/) lives in `docs/` on `master`. In repository **Settings → Pages**, choose **Deploy from a branch**, `master`, and `/docs`, then save. A separate `gh-pages` branch and a deployment npm package are not needed.
 
 ## License
 
