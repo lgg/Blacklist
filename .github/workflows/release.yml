@@ -18,8 +18,6 @@ jobs:
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    env:
-      PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/blacklist-chromium
     outputs:
       tag: ${{ steps.package.outputs.tag }}
       asset: ${{ steps.package.outputs.asset }}
@@ -36,12 +34,12 @@ jobs:
       - run: npm test
       - run: npm run build
       - name: Install Chromium for integration tests
-        run: npx --yes playwright@1.58.2 install --with-deps chromium
+        run: PLAYWRIGHT_BROWSERS_PATH="$RUNNER_TEMP/blacklist-chromium" npx --yes playwright@1.58.2 install --with-deps chromium
       - name: Test in Chromium
         shell: bash
         run: |
           set -euo pipefail
-          export CHROMIUM="$(find "$PLAYWRIGHT_BROWSERS_PATH" -type f -path '*/chrome-linux64/chrome' -print -quit)"
+          export CHROMIUM="$(find "$RUNNER_TEMP/blacklist-chromium" -type f -path '*/chrome-linux64/chrome' -print -quit)"
           test -x "$CHROMIUM"
           npm run test:browser
       - name: Validate and package extension
