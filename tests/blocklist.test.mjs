@@ -27,6 +27,7 @@ function fakeChrome(initial = {}, initialRules = []) {
   const event = { addListener() {} };
   globalThis.chrome = {
     runtime: { id, getURL, onInstalled: event, onStartup: event, onMessage: event },
+    extension: { inIncognitoContext: false },
     storage: { local: {
       async get(keys) { return Object.fromEntries(keys.filter(k => Object.hasOwn(storage,k)).map(k => [k, structuredClone(storage[k])])); },
       async remove(keys) {
@@ -38,9 +39,11 @@ function fakeChrome(initial = {}, initialRules = []) {
       RuleActionType: { REDIRECT: "redirect" },
       ResourceType: { MAIN_FRAME: "main_frame" },
       async getDynamicRules() { return structuredClone(rules); },
-      async updateDynamicRules({removeRuleIds, addRules}) {
+      async updateDynamicRules({removeRuleIds = [], addRules = []}) {
         if (failUpdate) { failUpdate = false; throw Error("DNR failed"); }
-        rules = [...rules.filter(rule => !removeRuleIds.includes(rule.id)), ...structuredClone(addRules)];
+        const next = rules.filter(rule => !removeRuleIds.includes(rule.id));
+        if (addRules.some(rule => next.some(old => old.id === rule.id))) throw Error("Duplicate rule ID");
+        rules = [...next, ...structuredClone(addRules)];
       },
     },
   };
@@ -68,11 +71,13 @@ test("host normalization and domain boundaries", async () => {
   assert.deepEqual(matchingHosts(["127.0.0.1"], "a.127.0.0.1"), []);
 });
 
-test("one redirect rule and independent original addresses", async () => {
+test("independent redirect rules and original addresses", async () => {
   const env = fakeChrome();
   const {buildRules, blockedTarget} = await load(library);
-  const [rule] = buildRules(["example.com", "other.com"]);
-  assert.deepEqual(rule.condition.requestDomains, ["example.com", "other.com"]);
+  const [rule, other] = buildRules(["example.com", "other.com"]);
+  assert.deepEqual(rule.condition.requestDomains, ["example.com"]);
+  assert.deepEqual(other.condition.requestDomains, ["other.com"]);
+  assert.notEqual(rule.id, other.id);
   assert.equal(rule.action.redirect.regexSubstitution, env.getURL("blocked.html") + "#\\0");
   for (const url of ["https://example.com/a?x=1&y=%2B", "https://example.com/b?x=2", "http://video.example.com/path"]) {
     assert.equal(blockedTarget(env.getURL("blocked.html") + "#" + url).url, url);
@@ -94,7 +99,7 @@ test("legacy migration, concurrent changes and restart", async () => {
   assert.deepEqual(env.storage, {});
   const restarted = await load(library);
   assert.deepEqual(await restarted.updateBlocklist({type:"get"}), ["example.com", "legacy.example", "old.example", "one.example", "two.example"]);
-  assert.equal(env.rules.length, 1);
+  assert.equal(env.rules.length, 5);
 });
 
 test("failed DNR mutation is atomic and queue remains usable", async () => {
@@ -139,4 +144,34 @@ test("worker rejects malformed and unauthorized messages", async () => {
   await assert.rejects(handle({type:"block",host:42},popup), /Invalid/);
   assert.deepEqual(await handle({type:"get"},popup), ["example.com"]);
   assert.deepEqual(await handle({type:"unblock"},blocked), []);
+});
+
+test("separate worker queues preserve simultaneous mutations of shared rules", async () => {
+  fakeChrome();
+  const regular = await load(library);
+  const privateWorker = await load(library);
+  await Promise.all([regular.updateBlocklist({type:"get"}), privateWorker.updateBlocklist({type:"get"})]);
+  await Promise.all([
+    regular.updateBlocklist({type:"block",host:"one.example"}),
+    privateWorker.updateBlocklist({type:"block",host:"two.example"}),
+  ]);
+  assert.deepEqual(await regular.updateBlocklist({type:"get"}), ["one.example","two.example"]);
+  await Promise.all([
+    regular.updateBlocklist({type:"unblock",host:"one.example"}),
+    privateWorker.updateBlocklist({type:"block",host:"three.example"}),
+  ]);
+  assert.deepEqual(await regular.updateBlocklist({type:"get"}), ["three.example","two.example"]);
+});
+
+test("incognito cannot race migration of the old aggregate rule", async () => {
+  const env = fakeChrome({}, [{id:1, action:{redirect:{regexSubstitution:"old"}}, condition:{requestDomains:["example.com","other.com"]}}]);
+  const privateWorker = await load(library);
+  globalThis.chrome.extension.inIncognitoContext = true;
+  await assert.rejects(privateWorker.updateBlocklist({type:"get"}), /normal window/);
+  assert.equal(env.rules[0].id, 1);
+  globalThis.chrome.extension.inIncognitoContext = false;
+  const regular = await load(library);
+  assert.deepEqual(await regular.updateBlocklist({type:"get"}), ["example.com","other.com"]);
+  globalThis.chrome.extension.inIncognitoContext = true;
+  assert.deepEqual(await privateWorker.updateBlocklist({type:"get"}), ["example.com","other.com"]);
 });

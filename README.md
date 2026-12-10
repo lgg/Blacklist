@@ -10,7 +10,7 @@ A lightweight website blocker for Chromium browsers.<br>Stay focused with a simp
 
 [![DOWNLOAD EXTENSION](https://img.shields.io/badge/DOWNLOAD%20EXTENSION-dc2626?style=for-the-badge)](https://github.com/lgg/Blacklist/releases/latest)
 
-[![Version v2.0.2](https://img.shields.io/badge/version-v2.0.2-dc2626)](package.json)
+[![Version v2.0.3](https://img.shields.io/badge/version-v2.0.3-dc2626)](package.json)
 [![License MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 ![Manifest V3](https://img.shields.io/badge/manifest-V3-555)
 ![Platform Chromium](https://img.shields.io/badge/platform-Chromium-555)
@@ -28,7 +28,9 @@ Blacklist is a simple, standalone website blocker designed to reduce distraction
 - Block a website from the extension's toolbar popup.
 - Redirect blocked main-frame navigations to a local, dark-themed block page with motivational messages.
 - Unlist a website from the blocked page after a cancellable 10-second countdown and return to the intercepted HTTP(S) URL (the browser may omit the original fragment).
-- Keep the blocklist in persistent browser rules, without storing a separate browsing history. Existing lists are migrated automatically.
+- Keep the blocklist in persistent browser rules, without storing a separate browsing history. Existing lists are migrated automatically in a normal window.
+
+Enable **Allow in Incognito** on the extension's details page to use Blacklist in private windows; the blocklist is shared, but no browsing history is stored. Chromium limits dynamic regex rules to 1,000 per extension, so the blocklist supports up to 1,000 hosts.
 
 Blocking a host also blocks its subdomains. Leading `www.` labels are normalized for multi-label domains; other subdomains are kept distinct. Unlisting removes all entries that match the blocked host. Clearing the entire list requires confirmation.
 
@@ -98,9 +100,11 @@ npm run build      # Build into build/
 npm run watch      # Rebuild on changes
 npm run typecheck  # TypeScript checks
 npm test           # Unit and regression tests
+# With Chromium installed and CHROMIUM pointing to its executable:
+npm run test:browser
 ```
 
-To package the extension for distribution, zip the contents of `build/`. The [release workflow](.github/workflows/release.yml) checks types, runs tests, builds the extension and publishes a versioned ZIP to GitHub Releases. New release versions are taken from `package.json` and must match the extension manifest. Pull requests are validated before merging; only master publishes releases.
+To package the extension for distribution, zip the contents of `build/`. The [release workflow](.github/workflows/release.yml) checks types, runs unit and real-browser integration tests, builds the extension and publishes a versioned ZIP to GitHub Releases. New release versions are taken from `package.json` and must match the extension manifest. Pull requests are validated before merging; only master publishes releases.
 
 ### Project layout
 
@@ -113,8 +117,14 @@ src/
   popup/                 Toolbar popup
   blocked/               Block page and unlist countdown
 icons/                   Extension icons
+docs/                    Static GitHub Pages site
+tests/                   Unit and browser integration tests
 build.mjs                esbuild build script
 ```
+
+### Project website
+
+The static website lives in `docs/` on `master`. In repository **Settings → Pages**, choose **Deploy from a branch**, `master`, and `/docs`, then save. A separate `gh-pages` branch and a deployment npm package are not needed.
 
 ## License
 
