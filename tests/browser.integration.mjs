@@ -65,7 +65,7 @@ function connect(child) {
   return {call, close: () => { input.end(); output.destroy(); }};
 }
 
-test("real Chromium: redirects, cancellation, countdown, cross-tab state and incognito", {timeout: 120000}, async t => {
+test("real Chromium: redirects, cancellation, countdown, cross-tab state and incognito", {timeout: 180000}, async t => {
   const executable = process.env.CHROMIUM || "chromium";
   const extension = resolve("build");
   const profile = await mkdtemp(join(tmpdir(), "blacklist-browser-"));
@@ -236,4 +236,27 @@ test("real Chromium: redirects, cancellation, countdown, cross-tab state and inc
   const clear = await message(regular,{type:"clear"});
   assert.equal(clear.ok,true);
   assert.deepEqual(clear.sites,[]);
+
+  // Exercise the real browser quota and the representation used during
+  // upgrades of lists that do not fit into independent regex rules.
+  const large = [host, ...Array.from({length:1000}, (_, i) => "old-" + i + ".test")];
+  const aggregate = {
+    id:1, priority:1,
+    action:{type:"redirect",redirect:{regexSubstitution:root+"blocked.html#\\0"}},
+    condition:{requestDomains:large,regexFilter:"^https?://.*",resourceTypes:["main_frame"]},
+  };
+  await regular.evaluate("chrome.declarativeNetRequest.updateDynamicRules(" +
+    JSON.stringify({addRules:[aggregate]}) + ")");
+  assert.equal((await message(regular,{type:"get"})).sites.length,1001);
+  const oldTab = await open();
+  await navigate(oldTab,a,blocked);
+  const tooLarge = await message(regular,{type:"block",host:"new.test"});
+  assert.equal(tooLarge.ok,false);
+  assert.match(tooLarge.error,/1,000/);
+  const shrunk = await message(oldTab,{type:"unblock"});
+  assert.equal(shrunk.ok,true, JSON.stringify(shrunk));
+  assert.equal(shrunk.sites.length,1000);
+  assert.equal(await regular.evaluate("chrome.declarativeNetRequest.getDynamicRules().then(rules => rules.length)"),1000);
+  await navigate(oldTab,a,href=>href===a);
+  assert.deepEqual((await message(regular,{type:"clear"})).sites,[]);
 });
