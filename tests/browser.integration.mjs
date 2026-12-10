@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, rm } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { resolve, join } from "node:path";
@@ -22,22 +22,36 @@ async function until(fn, description, timeout = 15000) {
   throw new Error("Timed out: " + description + (last ? " (" + last.message + ")" : ""));
 }
 
-async function connect(url) {
-  const ws = new WebSocket(url);
-  await new Promise((ok, reject) => {
-    ws.addEventListener("open", ok, {once:true});
-    ws.addEventListener("error", reject, {once:true});
-  });
+function connect(child) {
+  const input = child.stdio[3];
+  const output = child.stdio[4];
   let sequence = 0;
+  let buffer = "";
   const pending = new Map();
-  ws.addEventListener("message", event => {
-    const data = JSON.parse(event.data);
-    const item = pending.get(data.id);
-    if (!item) return;
-    pending.delete(data.id);
-    clearTimeout(item.timer);
-    if (data.error) item.reject(Error(data.error.message));
-    else item.resolve(data.result);
+  function fail(error) {
+    for (const item of pending.values()) {
+      clearTimeout(item.timer);
+      item.reject(error);
+    }
+    pending.clear();
+  }
+  input.on("error", fail);
+  output.on("error", fail);
+  output.on("end", () => fail(Error("Chromium debugging pipe closed")));
+  output.setEncoding("utf8");
+  output.on("data", chunk => {
+    buffer += chunk;
+    let separator;
+    while ((separator = buffer.indexOf("\0")) !== -1) {
+      const data = JSON.parse(buffer.slice(0, separator));
+      buffer = buffer.slice(separator + 1);
+      const item = pending.get(data.id);
+      if (!item) continue;
+      pending.delete(data.id);
+      clearTimeout(item.timer);
+      if (data.error) item.reject(Error(data.error.message));
+      else item.resolve(data.result);
+    }
   });
   const call = (method, params = {}, sessionId) => new Promise((resolve, reject) => {
     const id = ++sequence;
@@ -46,9 +60,9 @@ async function connect(url) {
       reject(Error("CDP timeout: " + method));
     }, 15000);
     pending.set(id, {resolve, reject, timer});
-    ws.send(JSON.stringify({id, method, params, ...(sessionId ? {sessionId} : {})}));
+    input.write(JSON.stringify({id, method, params, ...(sessionId ? {sessionId} : {})}) + "\0");
   });
-  return {call, close: () => ws.close()};
+  return {call, close: () => { input.end(); output.destroy(); }};
 }
 
 test("real Chromium: redirects, cancellation, countdown, cross-tab state and incognito", {timeout: 120000}, async t => {
@@ -67,12 +81,11 @@ test("real Chromium: redirects, cancellation, countdown, cross-tab state and inc
   const child = spawn(executable, [
     "--headless=new", "--no-sandbox", "--disable-dev-shm-usage",
     "--no-first-run", "--no-default-browser-check", "--disable-background-networking",
-    "--no-proxy-server", "--remote-debugging-port=0",
+    "--no-proxy-server", "--remote-debugging-pipe", "--enable-unsafe-extension-debugging",
     "--user-data-dir=" + profile,
-    "--disable-extensions-except=" + extension, "--load-extension=" + extension,
     "--host-resolver-rules=MAP *.test 127.0.0.1",
     "about:blank",
-  ], {stdio:["ignore","ignore","pipe"]});
+  ], {stdio:["ignore","ignore","pipe","pipe","pipe"]});
   let stderr = "";
   let launchError;
   child.on("error", error => { launchError = error; });
@@ -94,13 +107,13 @@ test("real Chromium: redirects, cancellation, countdown, cross-tab state and inc
     await rm(profile, {recursive:true,force:true,maxRetries:5,retryDelay:100});
   });
 
-  const endpoint = await until(async () => {
-    if (launchError) throw launchError;
-    if (child.exitCode !== null) throw Error(stderr);
-    const [port, path] = (await readFile(join(profile, "DevToolsActivePort"), "utf8")).trim().split("\n");
-    return "ws://127.0.0.1:" + port + path;
-  }, "Chromium debugging socket");
-  cdp = await connect(endpoint);
+  cdp = connect(child);
+  try {
+    await cdp.call("Browser.getVersion");
+  } catch (error) {
+    throw Error("Chromium failed to start: " + (launchError?.message ?? error.message) + "\n" + stderr);
+  }
+  const {id} = await cdp.call("Extensions.loadUnpacked", {path:extension});
   const call = cdp.call;
   const targets = async () => (await call("Target.getTargets")).targetInfos;
 
@@ -133,8 +146,8 @@ test("real Chromium: redirects, cancellation, countdown, cross-tab state and inc
   }
 
   const manager = await open("chrome://extensions/");
-  const id = await until(async () => manager.evaluate(
-    "new Promise(resolve => chrome.developerPrivate.getExtensionsInfo({includeDisabled:true,includeTerminated:true}, items => resolve(items.find(item => item.name === 'Blacklist')?.id)))"
+  await until(async () => manager.evaluate(
+    "new Promise(resolve => chrome.developerPrivate.getExtensionsInfo({includeDisabled:true,includeTerminated:true}, items => resolve(items.some(item => item.id === " + JSON.stringify(id) + "))))"
   ), "loaded Blacklist extension");
   const root = "chrome-extension://" + id + "/";
   const popup = await open(root + "popup.html");
@@ -186,6 +199,7 @@ test("real Chromium: redirects, cancellation, countdown, cross-tab state and inc
   await call("Target.activateTarget", {targetId:manager.targetId});
   await manager.evaluate("new Promise((resolve,reject) => chrome.developerPrivate.updateExtensionConfiguration({extensionId:" +
     JSON.stringify(id) + ",incognitoAccess:true}, () => chrome.runtime.lastError ? reject(Error(chrome.runtime.lastError.message)) : resolve(true)))");
+  await until(async () => manager.evaluate("new Promise(resolve => chrome.developerPrivate.getExtensionsInfo({includeDisabled:true,includeTerminated:true}, items => resolve(items.some(item => item.id === " + JSON.stringify(id) + " && item.state === 'ENABLED' && item.incognitoAccess.isActive))))"), "incognito permission enabled");
   const regular = await open();
   await until(async () => {
     // Toggling incognito access unloads/reloads the extension. A navigation
