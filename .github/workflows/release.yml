@@ -34,7 +34,7 @@ jobs:
       - run: npm test
       - run: npm run build
       - name: Install Chromium for integration tests
-        run: PLAYWRIGHT_BROWSERS_PATH="$RUNNER_TEMP/blacklist-chromium" npx --yes playwright@1.58.2 install --with-deps chromium
+        run: PLAYWRIGHT_BROWSERS_PATH="$RUNNER_TEMP/blacklist-chromium" npx --yes playwright@1.58.2 install --with-deps --no-shell chromium
       - name: Test in Chromium
         shell: bash
         run: |

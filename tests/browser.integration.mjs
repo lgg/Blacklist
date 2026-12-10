@@ -186,8 +186,17 @@ test("real Chromium: redirects, cancellation, countdown, cross-tab state and inc
   await call("Target.activateTarget", {targetId:manager.targetId});
   await manager.evaluate("new Promise((resolve,reject) => chrome.developerPrivate.updateExtensionConfiguration({extensionId:" +
     JSON.stringify(id) + ",incognitoAccess:true}, () => chrome.runtime.lastError ? reject(Error(chrome.runtime.lastError.message)) : resolve(true)))");
-  const regular = await open(root + "popup.html");
-  await until(async () => (await message(regular,{type:"get"})).ok, "extension reloaded with incognito enabled");
+  const regular = await open();
+  await until(async () => {
+    // Toggling incognito access unloads/reloads the extension. A navigation
+    // attempted during that interval can commit a permanent error document.
+    if (!await regular.evaluate("location.href === " + JSON.stringify(root + "popup.html") + " && !!globalThis.chrome?.runtime?.id")) {
+      await regular.send("Page.navigate", {url:root + "popup.html"});
+      await sleep(250);
+    }
+    if (!await regular.evaluate("!!globalThis.chrome?.runtime?.id")) return false;
+    return (await message(regular,{type:"get"})).ok;
+  }, "extension reloaded with incognito enabled", 30000);
   await regular.evaluate("chrome.windows.create({incognito:true,url:" + JSON.stringify(a) + "})");
   const privateTarget = await until(async () => (await targets()).find(x =>
     x.type === "page" && x.url === root + "blocked.html#" + a &&
