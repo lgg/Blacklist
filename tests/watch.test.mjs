@@ -58,6 +58,7 @@ test("watch rebuilds copied assets when edited, added or removed", {timeout: 650
   await wait(async()=> (await readFile(built("icons/watch-fixture.txt"),"utf8"))==="changed asset","changed static file");
   await rm(icon);
   await wait(async()=> {
+    await access(built("icons/icon.48.png"));
     try { await access(built("icons/watch-fixture.txt")); return false; }
     catch (error) { if (error.code === "ENOENT") return true; throw error; }
   },"deleted static file removed from build");

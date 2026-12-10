@@ -48,6 +48,7 @@ const copyStaticPlugin = {
           loader: "ts",
           resolveDir: dirname(args.path),
           watchFiles: [
+            args.path,
             ...staticAssets.filter(([from]) => from !== "icons").map(([from]) => resolve(root, from)),
             ...iconFiles.filter(file => file.isFile()).map(file => resolve(file.parentPath, file.name)),
           ],

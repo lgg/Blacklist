@@ -184,6 +184,12 @@ test("real Chromium: redirects, cancellation, countdown, cross-tab state and inc
   assert.equal(await second.evaluate("location.hash.slice(1)"), b);
   await call("Target.activateTarget", {targetId:second.targetId});
   await until(async () => (await text(second,"#site")).includes(host), "blocked page hostname");
+  // Inject a temporary messaging failure only in this page, not in the
+  // service worker or the actual browser rules.
+  await second.evaluate("globalThis.originalBlacklistMessage = chrome.runtime.sendMessage.bind(chrome.runtime); chrome.runtime.sendMessage = (...args) => args[0]?.type === 'get' ? Promise.reject(new Error('Temporary refresh failure')) : originalBlacklistMessage(...args); window.dispatchEvent(new Event('focus')); true");
+  await until(async () => await visible(second,"#error") && (await text(second,"#error")).includes("Temporary refresh failure"),"temporary refresh error displayed");
+  await second.evaluate("chrome.runtime.sendMessage = originalBlacklistMessage; window.dispatchEvent(new Event('focus')); true");
+  await until(async () => !await visible(second,"#error"),"successful refresh clears old error");
   await click(second,"#unlist");
   await until(() => visible(second,"#countdown"), "countdown appears");
   await click(second,"#cancel");

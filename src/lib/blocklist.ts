@@ -179,7 +179,7 @@ async function readDistinctRules(): Promise<chrome.declarativeNetRequest.Rule[]>
   const duplicates: number[] = [];
   for (const rule of [...rules].sort((a, b) => a.id - b.id)) {
     if (!isCurrentRule(rule)) continue;
-    const host = hostsFromRules([rule])[0];
+    const host = normalizeHost(rule.condition.requestDomains?.[0]);
     if (!host) continue;
     if (seen.has(host)) duplicates.push(rule.id);
     else seen.add(host);

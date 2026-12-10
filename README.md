@@ -30,7 +30,7 @@ Blacklist is a simple, standalone website blocker designed to reduce distraction
 - Unlist a website from the blocked page after a cancellable 10-second countdown and return to the intercepted HTTP(S) URL (the browser may omit the original fragment).
 - Keep the blocklist in persistent browser rules, without storing a separate browsing history. Existing lists are migrated automatically in a normal window.
 
-Enable **Allow in Incognito** on the extension's details page to use Blacklist in private windows; the blocklist is shared, but no browsing history is stored. Chromium limits independent dynamic regex rules to 1,000. Larger lists from previous versions are preserved and remain blocked; remove entries or clear the list in a normal window until the list fits within the limit.
+Enable **Allow in Incognito** on the extension's details page to use Blacklist in private windows; the blocklist is shared. Blacklist does not maintain a separate history of visited URLs. Chromium limits independent dynamic regex rules to 1,000. New lists cannot exceed that limit. Larger lists from previous versions are preserved and remain blocked; remove entries or clear the list in a normal window until the list fits within the limit.
 
 Blocking a host also blocks its subdomains. Leading `www.` labels are normalized for multi-label domains; other subdomains are kept distinct. Unlisting removes all entries that match the blocked host. Clearing the entire list requires confirmation.
 
@@ -99,7 +99,7 @@ npm ci
 npm run build      # Build into build/
 npm run watch      # Rebuild on code and static asset changes
 npm run typecheck  # TypeScript checks
-npm test           # Unit and regression tests
+npm test           # Unit and build/watch regression tests
 # With Chromium installed and CHROMIUM pointing to its executable
 # (use Chrome for Testing 145+ for the DevTools installation API):
 npm run test:browser
