@@ -55,7 +55,8 @@ let refreshTimer: number | undefined;
 let pending = false;
 let refreshing: Promise<string[]> | undefined;
 
-function showError(error: unknown): void {
+function showError(error: unknown, kind: "refresh" | "action" = "action"): void {
+  errorEl.dataset.kind = kind;
   errorEl.textContent = error instanceof Error ? error.message : String(error);
   errorEl.hidden = false;
 }
@@ -97,9 +98,10 @@ async function refresh(): Promise<void> {
     const matches = await readMatches();
     if (!pending && interval === undefined) {
       updateStatus(matches);
+      if (errorEl.dataset.kind === "refresh") errorEl.hidden = true;
     }
   } catch (error) {
-    if (!pending) showError(error);
+    if (!pending && (errorEl.hidden || errorEl.dataset.kind === "refresh")) showError(error, "refresh");
   }
 }
 

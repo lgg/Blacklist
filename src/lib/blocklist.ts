@@ -64,22 +64,41 @@ export function blockedTarget(pageUrl: string): { host: string; url: string } | 
 }
 
 const redirect = () => chrome.runtime.getURL(BLOCKED_PAGE) + "#\\0";
+const MAX_HOST_RULES = 1000;
+const OVERFLOW_RULE_ID = 1;
+const MAX_RULE_ID = 2147483647;
+
+function isRedirectRule(rule: chrome.declarativeNetRequest.Rule): boolean {
+  return rule.action.redirect?.regexSubstitution === redirect() &&
+    rule.condition.regexFilter === "^https?://.*" &&
+    rule.condition.resourceTypes?.length === 1 &&
+    rule.condition.resourceTypes[0] === chrome.declarativeNetRequest.ResourceType.MAIN_FRAME;
+}
 
 function isCurrentRule(rule: chrome.declarativeNetRequest.Rule): boolean {
-  return rule.id > 1 && rule.action.redirect?.regexSubstitution === redirect() &&
+  return rule.id > OVERFLOW_RULE_ID && isRedirectRule(rule) &&
     rule.condition.requestDomains?.length === 1;
 }
 
-function allocateId(used: Set<number>): number {
-  let id: number;
-  do {
-    id = 2 + (crypto.getRandomValues(new Uint32Array(1))[0]! % 2147483645);
-  } while (used.has(id));
+function isOverflowRule(rule: chrome.declarativeNetRequest.Rule): boolean {
+  return rule.id === OVERFLOW_RULE_ID && isRedirectRule(rule) &&
+    (rule.condition.requestDomains?.length ?? 0) > MAX_HOST_RULES;
+}
+
+export function hostRuleId(host: string): number {
+  let hash = 2166136261;
+  for (const char of host) hash = Math.imul(hash ^ char.charCodeAt(0), 16777619);
+  return 2 + ((hash >>> 0) % (MAX_RULE_ID - 1));
+}
+
+function allocateId(host: string, used: Set<number>): number {
+  let id = hostRuleId(host);
+  while (used.has(id)) id = id === MAX_RULE_ID ? 2 : id + 1;
   used.add(id);
   return id;
 }
 
-function buildRule(host: string, id: number): chrome.declarativeNetRequest.Rule {
+function buildRule(hosts: string[], id: number): chrome.declarativeNetRequest.Rule {
   return {
     id,
     priority: 1,
@@ -88,7 +107,7 @@ function buildRule(host: string, id: number): chrome.declarativeNetRequest.Rule 
       redirect: { regexSubstitution: redirect() },
     },
     condition: {
-      requestDomains: [host],
+      requestDomains: hosts,
       regexFilter: "^https?://.*",
       resourceTypes: [chrome.declarativeNetRequest.ResourceType.MAIN_FRAME],
     },
@@ -96,7 +115,7 @@ function buildRule(host: string, id: number): chrome.declarativeNetRequest.Rule 
 }
 
 export function buildRules(sites: string[], used = new Set<number>()): chrome.declarativeNetRequest.Rule[] {
-  return sites.map(host => buildRule(host, allocateId(used)));
+  return sites.map(host => buildRule([host], allocateId(host, used)));
 }
 
 function hostsFromRules(rules: chrome.declarativeNetRequest.Rule[]): string[] {
@@ -114,6 +133,18 @@ function serialize<T>(operation: () => Promise<T>): Promise<T> {
   return result;
 }
 
+async function replaceLegacyRules(rules: chrome.declarativeNetRequest.Rule[], sites: string[]): Promise<void> {
+  // Preserve oversized lists as one redirect rule until the user removes
+  // enough hosts for independent rules. Only the normal worker edits this list.
+  const addRules = sites.length > MAX_HOST_RULES
+    ? [buildRule(sites, OVERFLOW_RULE_ID)]
+    : buildRules(sites);
+  await chrome.declarativeNetRequest.updateDynamicRules({
+    removeRuleIds: rules.map(rule => rule.id),
+    addRules,
+  });
+}
+
 async function initialize(): Promise<void> {
   if (initialized) return;
   const items = await chrome.storage.local.get(LEGACY_KEYS);
@@ -121,7 +152,7 @@ async function initialize(): Promise<void> {
   const stored = items["blockedSites"];
   const legacy = items["blocked"];
   const hasLegacyStorage = LEGACY_KEYS.some(key => Object.hasOwn(items, key));
-  const hasLegacyRules = rules.some(rule => !isCurrentRule(rule));
+  const hasLegacyRules = rules.some(rule => !isCurrentRule(rule) && !isOverflowRule(rule));
   if (hasLegacyStorage || hasLegacyRules) {
     // Split incognito workers share persistent DNR rules but not their JS
     // queues. Only the normal worker may perform the one-time bulk migration.
@@ -133,10 +164,7 @@ async function initialize(): Promise<void> {
         ...(Array.isArray(stored) ? stored : hostsFromRules(rules)),
         ...(Array.isArray(legacy) ? legacy : []),
       ]);
-      await chrome.declarativeNetRequest.updateDynamicRules({
-        removeRuleIds: rules.map(rule => rule.id),
-        addRules: buildRules(sites, new Set(rules.map(rule => rule.id))),
-      });
+      await replaceLegacyRules(rules, sites);
     }
     await chrome.storage.local.remove(LEGACY_KEYS);
   }
@@ -145,22 +173,47 @@ async function initialize(): Promise<void> {
 
 type Mutation = { type: "block" | "unblock"; host: string } | { type: "clear" | "get" };
 
+async function readDistinctRules(): Promise<chrome.declarativeNetRequest.Rule[]> {
+  const rules = await readRules();
+  const seen = new Set<string>();
+  const duplicates: number[] = [];
+  for (const rule of [...rules].sort((a, b) => a.id - b.id)) {
+    if (!isCurrentRule(rule)) continue;
+    const host = normalizeHost(rule.condition.requestDomains?.[0]);
+    if (!host) continue;
+    if (seen.has(host)) duplicates.push(rule.id);
+    else seen.add(host);
+  }
+  if (!duplicates.length) return rules;
+  // Older releases assigned random IDs. Keep the lowest ID for each host
+  // and remove redundant rules, including a duplicate caused by a hash collision race.
+  await chrome.declarativeNetRequest.updateDynamicRules({ removeRuleIds: duplicates });
+  return readRules();
+}
+
+function capacityError(): Error {
+  return new Error("Blacklist supports 1,000 independent host rules. Unlist a website before adding another.");
+}
+
 async function addHost(host: string): Promise<void> {
   for (let attempt = 0; attempt < 8; attempt++) {
-    const rules = await readRules();
+    const rules = await readDistinctRules();
     if (matchingHosts(hostsFromRules(rules), host).length) return;
+    if (rules.some(isOverflowRule) || rules.length >= MAX_HOST_RULES) throw capacityError();
     const [rule] = buildRules([host], new Set(rules.map(rule => rule.id)));
     if (!rule) throw new Error("Unable to create rule.");
     try {
-      // Add only this rule, never replace the whole shared list. A concurrent
-      // addition in the other profile must not be overwritten.
+      // The same host normally has the same ID in both workers. Chrome
+      // rejects a duplicate ID atomically; different hosts never replace one another.
       await chrome.declarativeNetRequest.updateDynamicRules({ addRules: [rule] });
+      await readDistinctRules();
       return;
     } catch (error) {
-      const current = await readRules();
+      const current = await readDistinctRules();
       if (matchingHosts(hostsFromRules(current), host).length) return;
+      if (current.length >= MAX_HOST_RULES || current.some(isOverflowRule)) throw capacityError();
       if (!current.some(existing => existing.id === rule.id)) throw error;
-      // The browser rejected an ID claimed concurrently; allocate a new one.
+      // A different host claimed this ID concurrently; probe the next free ID.
     }
   }
   throw new Error("Could not allocate a unique browser rule ID; try again.");
@@ -174,15 +227,24 @@ export function updateBlocklist(message: Mutation): Promise<string[]> {
       if (!host) throw new Error("Invalid website hostname.");
       await addHost(host);
     } else if (message.type === "clear" || message.type === "unblock") {
-      const rules = await readRules();
+      const rules = await readDistinctRules();
       const host = message.type === "unblock" ? normalizeHost(message.host) : null;
       if (message.type === "unblock" && !host) throw new Error("Invalid website hostname.");
-      const removeRuleIds = rules.filter(rule => !host ||
-        matchingHosts(hostsFromRules([rule]), host).length > 0).map(rule => rule.id);
-      if (removeRuleIds.length) {
-        await chrome.declarativeNetRequest.updateDynamicRules({ removeRuleIds });
+      if (rules.some(isOverflowRule)) {
+        if (chrome.extension.inIncognitoContext) {
+          throw new Error("This upgraded list exceeds 1,000 hosts. Unlist websites or clear the list in a normal window first.");
+        }
+        const sites = hostsFromRules(rules);
+        const matches = new Set(host ? matchingHosts(sites, host) : sites);
+        if (matches.size) await replaceLegacyRules(rules, sites.filter(site => !matches.has(site)));
+      } else {
+        const removeRuleIds = rules.filter(rule => !host ||
+          matchingHosts(hostsFromRules([rule]), host).length > 0).map(rule => rule.id);
+        if (removeRuleIds.length) {
+          await chrome.declarativeNetRequest.updateDynamicRules({ removeRuleIds });
+        }
       }
     }
-    return hostsFromRules(await readRules());
+    return hostsFromRules(await readDistinctRules());
   });
 }

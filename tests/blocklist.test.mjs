@@ -43,6 +43,7 @@ function fakeChrome(initial = {}, initialRules = []) {
         if (failUpdate) { failUpdate = false; throw Error("DNR failed"); }
         const next = rules.filter(rule => !removeRuleIds.includes(rule.id));
         if (addRules.some(rule => next.some(old => old.id === rule.id))) throw Error("Duplicate rule ID");
+        if (next.length + addRules.length > 1000) throw Error("Regex quota exceeded");
         rules = [...next, ...structuredClone(addRules)];
       },
     },
@@ -174,4 +175,73 @@ test("incognito cannot race migration of the old aggregate rule", async () => {
   assert.deepEqual(await regular.updateBlocklist({type:"get"}), ["example.com","other.com"]);
   globalThis.chrome.extension.inIncognitoContext = true;
   assert.deepEqual(await privateWorker.updateBlocklist({type:"get"}), ["example.com","other.com"]);
+});
+
+test("same host added concurrently from separate workers occupies one rule", async () => {
+  const env = fakeChrome();
+  const regular = await load(library);
+  const privateWorker = await load(library);
+  await Promise.all([regular.updateBlocklist({type:"get"}), privateWorker.updateBlocklist({type:"get"})]);
+  await Promise.all([
+    regular.updateBlocklist({type:"block",host:"example.com"}),
+    privateWorker.updateBlocklist({type:"block",host:"example.com"}),
+  ]);
+  assert.equal(env.rules.length, 1);
+  assert.deepEqual(await regular.updateBlocklist({type:"get"}), ["example.com"]);
+});
+
+test("existing duplicate rules are reconciled without deleting other hosts", async () => {
+  const env = fakeChrome();
+  const {buildRules, updateBlocklist} = await load(library);
+  const rules = buildRules(["example.com", "other.com"]);
+  const duplicate = {...rules[0], id: 2};
+  await chrome.declarativeNetRequest.updateDynamicRules({addRules:[...rules, duplicate]});
+  assert.deepEqual(await updateBlocklist({type:"get"}), ["example.com","other.com"]);
+  assert.equal(env.rules.length, 2);
+  assert.equal(env.rules.filter(rule => rule.condition.requestDomains[0] === "example.com").length, 1);
+});
+
+test("colliding host hashes probe different free IDs", async () => {
+  const env = fakeChrome();
+  const {buildRules, hostRuleId, updateBlocklist} = await load(library);
+  const host = "example.com";
+  const occupied = {...buildRules(["other.com"])[0], id:hostRuleId(host)};
+  await chrome.declarativeNetRequest.updateDynamicRules({addRules:[occupied]});
+  assert.deepEqual(await updateBlocklist({type:"block",host}), ["example.com","other.com"]);
+  assert.equal(new Set(env.rules.map(rule => rule.id)).size, 2);
+});
+
+test("oversized legacy list remains blocked, can shrink and can be cleared", async () => {
+  const hosts = Array.from({length:1002}, (_, i) => "host-" + i + ".example");
+  const env = fakeChrome({blockedSites:hosts});
+  const normal = await load(library);
+  assert.equal((await normal.updateBlocklist({type:"get"})).length, 1002);
+  assert.equal(env.rules.length, 1);
+  assert.equal(env.rules[0].condition.requestDomains.length, 1002);
+  assert.deepEqual(env.storage, {});
+  const privateWorker = await load(library);
+  chrome.extension.inIncognitoContext = true;
+  assert.equal((await privateWorker.updateBlocklist({type:"get"})).length, 1002);
+  await assert.rejects(privateWorker.updateBlocklist({type:"unblock",host:hosts[0]}), /normal window/);
+  chrome.extension.inIncognitoContext = false;
+  await assert.rejects(normal.updateBlocklist({type:"block",host:"new.example"}), /1,000/);
+  assert.equal((await normal.updateBlocklist({type:"unblock",host:hosts[0]})).length, 1001);
+  assert.equal(env.rules.length, 1);
+  assert.equal((await normal.updateBlocklist({type:"unblock",host:hosts[1]})).length, 1000);
+  assert.equal(env.rules.length, 1000);
+  chrome.extension.inIncognitoContext = true;
+  assert.equal((await privateWorker.updateBlocklist({type:"unblock",host:hosts[2]})).length, 999);
+  chrome.extension.inIncognitoContext = false;
+  await normal.updateBlocklist({type:"clear"});
+  assert.deepEqual(env.rules, []);
+});
+
+test("full individual rule list rejects new host without losing any sites", async () => {
+  const hosts = Array.from({length:1000}, (_, i) => "host-" + i + ".example");
+  const env = fakeChrome({blockedSites:hosts});
+  const {updateBlocklist} = await load(library);
+  assert.equal((await updateBlocklist({type:"get"})).length, 1000);
+  await assert.rejects(updateBlocklist({type:"block",host:"new.example"}), /1,000/);
+  assert.equal(env.rules.length, 1000);
+  assert.equal((await updateBlocklist({type:"block",host:hosts[0]})).length, 1000);
 });

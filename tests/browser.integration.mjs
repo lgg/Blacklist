@@ -65,7 +65,7 @@ function connect(child) {
   return {call, close: () => { input.end(); output.destroy(); }};
 }
 
-test("real Chromium: redirects, cancellation, countdown, cross-tab state and incognito", {timeout: 120000}, async t => {
+test("real Chromium: redirects, cancellation, countdown, cross-tab state and incognito", {timeout: 180000}, async t => {
   const executable = process.env.CHROMIUM || "chromium";
   const extension = resolve("build");
   const profile = await mkdtemp(join(tmpdir(), "blacklist-browser-"));
@@ -166,27 +166,42 @@ test("real Chromium: redirects, cancellation, countdown, cross-tab state and inc
   const text = (page, selector) => page.evaluate("document.querySelector(" + JSON.stringify(selector) + ").textContent");
   const visible = (page, selector) => page.evaluate("!document.querySelector(" + JSON.stringify(selector) + ").hidden");
 
-  assert.deepEqual(await setBlock(popup, host), [host]);
   const first = await open();
+  await navigate(first, a, href => href === a);
+  const {targetId: popupId} = await call("Target.createTarget", {url:"about:blank", background:true});
+  const actualPopup = await attach(popupId);
+  await call("Target.activateTarget", {targetId:first.targetId});
+  await navigate(actualPopup, root + "popup.html", href => href === root + "popup.html");
+  await until(async () => (await text(actualPopup,"#primary")) === "Blacklist this site" &&
+    await visible(actualPopup,"#primary"), "toolbar popup sees active website");
+  await click(actualPopup,"#primary");
+  await until(async () => blocked(await first.evaluate("location.href")), "popup button blocks and reloads active tab");
+  assert.deepEqual((await message(popup,{type:"get"})).sites,[host]);
   const second = await open();
-  await navigate(first, a, blocked);
+  await until(async () => blocked(await first.evaluate("location.href")), "first tab blocked");
   await navigate(second, b, blocked);
   assert.equal(await first.evaluate("location.hash.slice(1)"), a);
   assert.equal(await second.evaluate("location.hash.slice(1)"), b);
   await call("Target.activateTarget", {targetId:second.targetId});
   await until(async () => (await text(second,"#site")).includes(host), "blocked page hostname");
+  // Inject a temporary messaging failure only in this page, not in the
+  // service worker or the actual browser rules.
+  await second.evaluate("globalThis.originalBlacklistMessage = chrome.runtime.sendMessage.bind(chrome.runtime); chrome.runtime.sendMessage = (...args) => args[0]?.type === 'get' ? Promise.reject(new Error('Temporary refresh failure')) : originalBlacklistMessage(...args); window.dispatchEvent(new Event('focus')); true");
+  await until(async () => await visible(second,"#error") && (await text(second,"#error")).includes("Temporary refresh failure"),"temporary refresh error displayed");
+  await second.evaluate("chrome.runtime.sendMessage = originalBlacklistMessage; window.dispatchEvent(new Event('focus')); true");
+  await until(async () => !await visible(second,"#error"),"successful refresh clears old error");
   await click(second,"#unlist");
   await until(() => visible(second,"#countdown"), "countdown appears");
   await click(second,"#cancel");
   assert.equal(await visible(second,"#countdown"), false);
   assert.deepEqual((await message(popup,{type:"get"})).sites,[host]);
+  const start = performance.now();
   await click(second,"#unlist");
   await until(() => visible(second,"#countdown"), "second countdown appears");
-  const start = Date.now();
   await sleep(1200);
   assert.equal(await second.evaluate("location.href.startsWith(" + JSON.stringify(root) + ")"), true);
   await until(async () => await second.evaluate("location.href") === b, "unlist returns to exact subdomain URL", 20000);
-  assert.ok(Date.now() - start >= 8500, "unlisting must wait ten seconds");
+  assert.ok(performance.now() - start >= 10000, "unlisting must wait ten seconds");
   assert.deepEqual((await message(popup,{type:"get"})).sites,[]);
   await call("Target.activateTarget", {targetId:first.targetId});
   await until(async () => (await text(first,"#unlist")) === "Continue to site", "other tab reflects unlisting");
@@ -227,4 +242,27 @@ test("real Chromium: redirects, cancellation, countdown, cross-tab state and inc
   const clear = await message(regular,{type:"clear"});
   assert.equal(clear.ok,true);
   assert.deepEqual(clear.sites,[]);
+
+  // Exercise the real browser quota and the representation used during
+  // upgrades of lists that do not fit into independent regex rules.
+  const large = [host, ...Array.from({length:1000}, (_, i) => "old-" + i + ".test")];
+  const aggregate = {
+    id:1, priority:1,
+    action:{type:"redirect",redirect:{regexSubstitution:root+"blocked.html#\\0"}},
+    condition:{requestDomains:large,regexFilter:"^https?://.*",resourceTypes:["main_frame"]},
+  };
+  await regular.evaluate("chrome.declarativeNetRequest.updateDynamicRules(" +
+    JSON.stringify({addRules:[aggregate]}) + ")");
+  assert.equal((await message(regular,{type:"get"})).sites.length,1001);
+  const oldTab = await open();
+  await navigate(oldTab,a,blocked);
+  const tooLarge = await message(regular,{type:"block",host:"new.test"});
+  assert.equal(tooLarge.ok,false);
+  assert.match(tooLarge.error,/1,000/);
+  const shrunk = await message(oldTab,{type:"unblock"});
+  assert.equal(shrunk.ok,true, JSON.stringify(shrunk));
+  assert.equal(shrunk.sites.length,1000);
+  assert.equal(await regular.evaluate("chrome.declarativeNetRequest.getDynamicRules().then(rules => rules.length)"),1000);
+  await navigate(oldTab,a,href=>href===a);
+  assert.deepEqual((await message(regular,{type:"clear"})).sites,[]);
 });
