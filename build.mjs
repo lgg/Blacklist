@@ -1,6 +1,6 @@
 // Build script: bundles the TypeScript entry points with esbuild and copies
 // the static assets (HTML, CSS, icons, manifest) into a flat `build/` dir
-// that can be loaded unpacked in Chrome or zipped for the Web Store.
+// that can be loaded unpacked in Chrome or packaged for distribution.
 
 import * as esbuild from "esbuild";
 import { cp, mkdir, rm } from "node:fs/promises";

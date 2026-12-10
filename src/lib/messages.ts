@@ -1,15 +1,14 @@
-/** Messages exchanged between the popup / blocked page and the service worker. */
-
 export type Message =
+  | { type: "get" }
   | { type: "block"; host: string }
-  | { type: "unblock"; host: string }
+  | { type: "unblock" }
   | { type: "clear" };
 
-export interface Ack {
-  ok: boolean;
-  error?: string;
-}
+export type Ack = { ok: true; sites: string[] } | { ok: false; error: string };
 
-export function sendMessage(message: Message): Promise<Ack> {
-  return chrome.runtime.sendMessage(message);
+export async function sendMessage(message: Message): Promise<string[]> {
+  const response: Ack | undefined = await chrome.runtime.sendMessage(message);
+  if (!response?.ok) throw new Error(response?.error ?? "No response from Blacklist.");
+  if (!Array.isArray(response.sites)) throw new Error("Invalid response from Blacklist.");
+  return response.sites;
 }

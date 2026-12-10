@@ -1,10 +1,4 @@
-/**
- * Popup UI. Shows the active tab's host and lets the user blacklist it or
- * remove it from the blacklist. Mutations are routed through the service
- * worker, which owns the declarativeNetRequest rules.
- */
-
-import { getBlockedSites, hostFromUrl } from "../lib/blocklist.js";
+import { hostFromUrl, matchingHosts } from "../lib/blocklist.js";
 import { sendMessage } from "../lib/messages.js";
 
 const siteEl = document.getElementById("site") as HTMLParagraphElement;
@@ -12,74 +6,60 @@ const primaryEl = document.getElementById("primary") as HTMLButtonElement;
 const noteEl = document.getElementById("note") as HTMLParagraphElement;
 const clearEl = document.getElementById("clear") as HTMLButtonElement;
 
-async function getActiveTab(): Promise<chrome.tabs.Tab | undefined> {
-  const [tab] = await chrome.tabs.query({
-    active: true,
-    currentWindow: true,
-  });
-  return tab;
+function showError(error: unknown): void {
+  noteEl.textContent = error instanceof Error ? error.message : String(error);
+  noteEl.hidden = false;
 }
 
-function show(el: HTMLElement, text?: string): void {
-  if (text !== undefined) el.textContent = text;
-  el.hidden = false;
+function busy(value: boolean): void {
+  primaryEl.disabled = value;
+  clearEl.disabled = value;
 }
 
 async function render(): Promise<void> {
-  const tab = await getActiveTab();
-  const host = tab?.url ? hostFromUrl(tab.url) : null;
-
+  primaryEl.hidden = true;
+  siteEl.hidden = true;
+  noteEl.hidden = true;
+  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+  const sites = await sendMessage({ type: "get" });
+  clearEl.hidden = sites.length === 0;
+  const host = hostFromUrl(tab?.url);
   if (!tab || !host) {
-    show(noteEl, "This page can't be blacklisted.");
+    noteEl.textContent = "This page can't be blacklisted.";
+    noteEl.hidden = false;
     return;
   }
-
-  siteEl.textContent = "";
-  siteEl.append("Current site: ");
-  const strong = document.createElement("strong");
-  strong.textContent = host;
-  siteEl.append(strong);
+  siteEl.textContent = "Current site: " + host;
   siteEl.hidden = false;
+  const blocked = matchingHosts(sites, host).length > 0;
+  primaryEl.textContent = blocked ? "Open blocked page" : "Blacklist this site";
+  primaryEl.hidden = false;
+  primaryEl.onclick = () => {
+    void run(async () => {
+      if (!blocked) await sendMessage({ type: "block", host });
+      if (tab.id !== undefined) await chrome.tabs.reload(tab.id);
+      window.close();
+    });
+  };
+}
 
-  const blocked = (await getBlockedSites()).includes(host);
-
-  if (blocked) {
-    show(primaryEl, "Remove from blacklist");
-    primaryEl.onclick = () => void unblock(host, tab.id);
-  } else {
-    show(primaryEl, "Blacklist this site");
-    primaryEl.onclick = () => void block(host, tab.id);
+async function run(operation: () => Promise<void>): Promise<void> {
+  busy(true);
+  try {
+    await operation();
+  } catch (error) {
+    showError(error);
+  } finally {
+    busy(false);
   }
 }
 
-async function block(host: string, tabId: number | undefined): Promise<void> {
-  primaryEl.disabled = true;
-  const ack = await sendMessage({ type: "block", host });
-  if (!ack.ok) {
-    show(noteEl, ack.error ?? "Something went wrong.");
-    primaryEl.disabled = false;
-    return;
-  }
-  // Reload the tab so the new redirect rule takes effect immediately.
-  if (tabId !== undefined) await chrome.tabs.reload(tabId);
-  window.close();
-}
-
-async function unblock(host: string, tabId: number | undefined): Promise<void> {
-  primaryEl.disabled = true;
-  const ack = await sendMessage({ type: "unblock", host });
-  if (!ack.ok) {
-    show(noteEl, ack.error ?? "Something went wrong.");
-    primaryEl.disabled = false;
-    return;
-  }
-  if (tabId !== undefined) await chrome.tabs.reload(tabId);
-  window.close();
-}
-
-clearEl.addEventListener("click", async () => {
-  const ack = await sendMessage({ type: "clear" });
-  if (ack.ok) await render();
+clearEl.addEventListener("click", () => {
+  if (!window.confirm("Remove every website from the blacklist?")) return;
+  void run(async () => {
+    await sendMessage({ type: "clear" });
+    await render();
+  });
 });
 
-void render();
+void run(render);

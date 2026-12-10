@@ -3,18 +3,19 @@ name: Release
 on:
   push:
     branches: [master]
+  pull_request:
+    branches: [master]
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
-  group: blacklist-release
+  group: blacklist-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
   build:
-    if: github.ref == 'refs/heads/master'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -27,6 +28,7 @@ jobs:
           package-manager-cache: false
       - run: npm ci
       - run: npm run typecheck
+      - run: npm test
       - run: npm run build
       - name: Validate and package extension
         id: package
@@ -46,15 +48,35 @@ jobs:
           unzip -t "$asset"
           echo "tag=v$version" >> "$GITHUB_OUTPUT"
           echo "asset=$asset" >> "$GITHUB_OUTPUT"
+      - name: Upload validated package
+        uses: actions/upload-artifact@v6
+        with:
+          name: blacklist-package
+          path: ${{ steps.package.outputs.asset }}
+  publish:
+    if: github.ref == 'refs/heads/master' && github.event_name != 'pull_request'
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v7
+        with:
+          name: blacklist-package
       - name: Publish new version to GitHub Releases
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          TAG: ${{ steps.package.outputs.tag }}
-          ASSET: ${{ steps.package.outputs.asset }}
         shell: bash
         run: |
           set -euo pipefail
+          version="$(node -p "require('./package.json').version")"
+          TAG="v$version"
+          ASSET="blacklist-$TAG.zip"
           if gh release view "$TAG" >/dev/null 2>&1; then
             echo "Release $TAG already exists; bump the version for a new release."
             exit 0
