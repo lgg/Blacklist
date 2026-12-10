@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Blacklist",
-  "version": "2.0.2",
+  "version": "2.0.3",
   "description": "Blacklist is a very simple website blocker designed for personal use.",
   "icons": {
     "16": "icons/icon.16.png",
@@ -40,6 +40,6 @@
       ]
     }
   ],
-  "incognito": "spanning",
+  "incognito": "split",
   "minimum_chrome_version": "120"
 }
